@@ -1972,6 +1972,36 @@ describe('the braked exit: how long a pass crawls once the approach is over', ()
     expect(exitOf(inp, lane, onLine)).toBe(Infinity);
   });
 
+  it('a dial too slow to reach 10 R answers Infinity before flying the run, and the pick holds', () => {
+    // A system dial at zero leaves only the cruise share of the speed blend,
+    // and that is zero where a standoff sits deep inside its system (Mars,
+    // Earth, Pluto). No run at that dial can get out, so the measure says so
+    // without stepping: thirty moonlets beside the exit leg would make every
+    // stepped run slow, and twenty calls still take a moment.
+    const inp0 = ringlessNeptune();
+    const R = inp0.renderedR;
+    const lane = planetFanLane(inp0, 0, 0);
+    const crowd = Array.from({ length: 30 }, (_, i) => parkedAt(exitLegPoint(inp0, lane, 6 + 0.1 * i, 6)));
+    const nearZeroDial = 1e-9 / KM_PER_AU;
+    const started = performance.now();
+    for (let i = 0; i < 20; i++) {
+      expect(exitOf(inp0, lane, crowd, { commanded: nearZeroDial })).toBe(Infinity);
+    }
+    expect(performance.now() - started).toBeLessThan(20);
+
+    // The pick is the one a truncated run gave: every lane reads dirty (its
+    // lane run truncates) and unbraked (no window reached), every exit reads
+    // Infinity, so they tie and the most lit, the sunward lane, ships.
+    const sunDir = inp0.targetPos.clone().multiplyScalar(-1).normalize();
+    const shell: LaneBody = {
+      pos: inp0.targetPos.clone().addScaledVector(sunDir, 0.05 * R),
+      velAUPerS: new THREE.Vector3(),
+      governedRadiusAU: 1.1 * R,
+    };
+    const inp: ArrivalInputs = { ...inp0, laneBodies: [shell], commandedAUPerS: nearZeroDial };
+    expect(dropOffSunDeg(arrivalPose(inp), inp.targetPos)).toBeCloseTo(0, 6);
+  });
+
   it('where the whole-run lane and the braked exit disagree, the band ships the most lit short crawl', () => {
     // Every lane dirty, none braked by it: a lane body a tenth wider than
     // Neptune, its centre nudged 0.05 R sunward, dents each pass by how
@@ -2020,6 +2050,71 @@ describe('the braked exit: how long a pass crawls once the approach is over', ()
     expect(pickedExit).toBeLessThanOrEqual(LANE_EXIT_BAND_S);
     expect(exitOf(inp, wholeRunBest, laneBodies)).toBeGreaterThan(pickedExit + 5);
     expect(exitOf(inp, sunward, laneBodies)).toBeGreaterThan(pickedExit + 5);
+  });
+
+  it('when no approach passes the gate, the best whole-run lane ships', () => {
+    // A lane body three tenths wider than Neptune brakes every approach: no
+    // lane keeps LANE_APPROACH_GATE of the glide. Nudged 0.05 R sunward, it
+    // dents the lanes unequally, and the best whole-run score belongs to the
+    // 60°-elevation lane, not to the first lane in fan order (the sunward one).
+    const inp0 = ringlessNeptune();
+    const R = inp0.renderedR;
+    const sunDir = inp0.targetPos.clone().multiplyScalar(-1).normalize();
+    const shell: LaneBody = {
+      pos: inp0.targetPos.clone().addScaledVector(sunDir, 0.05 * R),
+      velAUPerS: new THREE.Vector3(),
+      governedRadiusAU: 1.3 * R,
+    };
+    const inp: ArrivalInputs = { ...inp0, laneBodies: [shell] };
+    const detail = (lane: { position: THREE.Vector3; aimPoint: THREE.Vector3 }) =>
+      scoreApproachLaneDetail(
+        lane.position, lane.aimPoint, inp.targetPos, R, [shell], inp.commandedAUPerS!, 1, 4 * R,
+      );
+    // The whole fan, both nets, as the pose search lists them (lit half only).
+    const fanSteps: [number[], number[]][] = [
+      [[0, 20, -20, 40, -40, 60, -60], [0, 25, -25]],
+      [[0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180], [40, -40, 60, -60]],
+    ];
+    let bestLane = -1;
+    for (const [azList, elList] of fanSteps) {
+      for (const az of azList) {
+        for (const el of elList) {
+          if (Math.cos(az * DEG2RAD) * Math.cos(el * DEG2RAD) < -1e-9) continue;
+          const d = detail(planetFanLane(inp0, az, el));
+          expect(d.lane).toBeLessThan(LANE_CLEAN_RATIO);
+          expect(d.approach).toBeLessThan(LANE_APPROACH_GATE);
+          bestLane = Math.max(bestLane, d.lane);
+        }
+      }
+    }
+    const pose = arrivalPose(inp);
+    expect(detail({ position: pose.position, aimPoint: pose.aimPoint }).lane).toBeCloseTo(bestLane, 8);
+    expect(dropOffSunDeg(pose, inp.targetPos)).toBeCloseTo(60, 6);
+    expect(detail(planetFanLane(inp0, 0, 0)).lane).toBeLessThan(bestLane - 0.05);
+  });
+
+  it('the approach measure reads only the closing leg: a moon at the same radius on the way out does not count', () => {
+    // 4.5 radii from the centre is inside the approach window's radii. A
+    // moonlet there beside the exit leg brakes the departing ship (the
+    // whole-run lane sees it) but is not an approach; the same moonlet beside
+    // the closing leg at that radius is.
+    const inp = ringlessNeptune();
+    const R = inp.renderedR;
+    const lane = planetFanLane(inp, 0, 0);
+    const u = lane.aimPoint.clone().sub(lane.position).normalize();
+    const perigee = lane.position.clone()
+      .addScaledVector(u, inp.targetPos.clone().sub(lane.position).dot(u));
+    const side = perigee.clone().sub(inp.targetPos).normalize();
+    const alongR = Math.sqrt(4.5 ** 2 - (perigee.distanceTo(inp.targetPos) / R) ** 2);
+    const detail = (pos: THREE.Vector3) => scoreApproachLaneDetail(
+      lane.position, lane.aimPoint, inp.targetPos, R, [parkedAt(pos)],
+      inp.commandedAUPerS!, 1, 4 * R,
+    );
+    const outbound = detail(perigee.clone().addScaledVector(u, alongR * R).addScaledVector(side, 0.3 * R));
+    expect(outbound.lane).toBeLessThan(LANE_CLEAN_RATIO);
+    expect(outbound.approach).toBe(1);
+    const inbound = detail(perigee.clone().addScaledVector(u, -alongR * R).addScaledVector(side, 0.3 * R));
+    expect(inbound.approach).toBeLessThan(LANE_APPROACH_GATE);
   });
 
   it('the band is half a second wide: the more lit lane ships 0.4 s behind the shortest crawl, not 0.8 s behind', () => {

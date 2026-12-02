@@ -635,6 +635,15 @@ const REWARM_MUTE_MAX_MS = 15_000;
 /** How long ☰ New Journey waits for its second press before it disarms. */
 const NEW_JOURNEY_ARM_MS = 3000;
 
+/** The ☰ Label distances row's value. A pointer reveals a label's distance
+ *  line by hovering it, a finger by tapping it; the two are told apart by the
+ *  media condition Help's copy switches on (no hover, a coarse pointer). The
+ *  markup's default is overwritten when the preferences are applied at boot. */
+function labelDistancesText(mode: LabelDistancesMode): string {
+  if (mode === 'always') return 'Always';
+  return window.matchMedia('(hover: none) and (pointer: coarse)').matches ? 'On tap' : 'On hover';
+}
+
 /** The fastest clock, in simulated seconds a second, under which the view
  *  counts as still for comparing two GPU clock readings seconds apart: at a
  *  minute a second Earth turns a quarter of a degree a second. */
@@ -13638,7 +13647,7 @@ export class PlanetariumMode {
       this.savePreference(labelDistancesSetting, this.labelDistancesMode);
       this.applyBodyLabelVisibility();
       const label = document.getElementById('settings-label-distances-label');
-      if (label) label.textContent = this.labelDistancesMode === 'always' ? 'Always' : 'On hover';
+      if (label) label.textContent = labelDistancesText(this.labelDistancesMode);
       labelDistancesToggle.setAttribute('aria-pressed', String(this.labelDistancesMode === 'always'));
     });
 
@@ -23655,7 +23664,7 @@ export class PlanetariumMode {
     this.showBodyMarkers = prefs.showBodyMarkers;
     this.applyBodyLabelVisibility();
     setText('settings-labels-label', this.showBodyLabels ? 'On' : 'Off');
-    setText('settings-label-distances-label', this.labelDistancesMode === 'always' ? 'Always' : 'On hover');
+    setText('settings-label-distances-label', labelDistancesText(this.labelDistancesMode));
     document.getElementById('settings-label-distances-toggle')
       ?.setAttribute('aria-pressed', String(this.labelDistancesMode === 'always'));
     setText('settings-markers-label', this.showBodyMarkers ? 'On' : 'Off');

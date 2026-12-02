@@ -1037,6 +1037,10 @@
       z-index: 21;
     }
     #observatory-panel.visible { display: block; }
+    /* ☰ and Tools cover the panel rather than close it: hidden (its layout
+       kept, its pointer and focus taken away) while either popover is up, and
+       back as it was when the popover closes, by whatever path. */
+    body.menu-panel-open #observatory-panel, body.tools-menu-open #observatory-panel { visibility: hidden; }
     .obs-eyebrow { display: flex; justify-content: space-between; align-items: center; }
     .obs-eyebrow b { font-size: 10px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--obs-t3); }
     .obs-close {

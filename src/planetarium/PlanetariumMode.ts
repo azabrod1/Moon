@@ -12994,6 +12994,9 @@ export class PlanetariumMode {
     // Both rows here are one tap from a mode switch that fetches a chunk.
     this.warmToolChunks();
     menu.classList.add('visible');
+    // The stylesheet hides the landed Observatory panel under the popover
+    // (index.html, #observatory-panel); closing the popover gives it back.
+    document.body.classList.add('tools-menu-open');
     // Anchor the card under the Tools button. Measured after .visible (a
     // display:none card has no width) and clamped to the viewport — on narrow
     // phones the button sits further left than the card can follow.
@@ -13026,6 +13029,7 @@ export class PlanetariumMode {
    *  surfaces go together and no caller has to learn about the second one. */
   private closeToolsMenu() {
     document.getElementById('tools-menu')?.classList.remove('visible');
+    document.body.classList.remove('tools-menu-open');
     this.insidePicker?.close();
   }
 
@@ -13483,7 +13487,11 @@ export class PlanetariumMode {
     };
     // One instrument at a time: opening the Stats card tucks the Observatory
     // panel back into its chip, with a brief pulse so the hop reads.
+    // ☰ yields to either instrument: it holds the clock it paused, so a Time
+    // panel opened beside it would show a clock its own controls cannot move.
+    // Closing it first hands the clock and the ship back.
     this.bottomBar.onStatsToggle = (open) => {
+      if (open) this.closeMenuPanel();
       if (open && this.observatoryPanel.isOpen()) {
         this.closeObservatoryPanel();
         this.pulseObservatoryChip();
@@ -13494,6 +13502,7 @@ export class PlanetariumMode {
     };
     // Opening the Time panel dismisses the map card (one instrument at a time).
     this.bottomBar.onTimeToggle = (open) => {
+      if (open) this.closeMenuPanel();
       if (open) this.dismissMapCard();
       this.standMapPanelDown(open);
     };
@@ -13786,6 +13795,10 @@ export class PlanetariumMode {
       this.closeSurfaceTargetMenu();
       this.closeSitePicker();
       this.closeToolsMenu();
+      // The bar's own panels too: a pointer press reaches them through the
+      // bar's outside-click closer, but T and O never click.
+      this.bottomBar.closeStats();
+      this.bottomBar.closeTime();
       this.setWorldLabelsVisible(false);
       if (search) search.value = '';
     }
@@ -19801,10 +19814,13 @@ export class PlanetariumMode {
    *  the Stats card yields — then render, kick the upcoming-events search,
    *  and light the cluster chip. Tools closes too: every pointer path folds
    *  it via its full-screen catcher, but the O key arrives here directly and
-   *  would otherwise open the panel beneath the still-standing catcher. */
+   *  would otherwise open the panel beneath the still-standing catcher. ☰
+   *  closes as well (handing back the clock and ship it paused): the panel
+   *  would otherwise open beside it, or stay hidden under it. */
   private openObservatoryPanel() {
     this.closeSitePicker();
     this.closeToolsMenu();
+    this.closeMenuPanel();
     this.bottomBar.closeStats();
     this.observatoryPanel.show();
     this.renderObservatoryPanel();
@@ -19823,6 +19839,13 @@ export class PlanetariumMode {
   }
 
   private toggleObservatoryPanel() {
+    // ☰ and Tools hide an open panel without closing it, so the chip or O
+    // pressed under either is a request to see it: bring it forward (opening
+    // folds both popovers) rather than toggle the hidden panel shut.
+    if (this.menuPanel.isOpen() || this.isToolsMenuOpen()) {
+      this.openObservatoryPanel();
+      return;
+    }
     if (this.observatoryPanel.isOpen()) {
       this.closeObservatoryPanel();
     } else {

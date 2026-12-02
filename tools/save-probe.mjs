@@ -14,9 +14,11 @@
 //   menu      opening ☰ pauses a running clock and stops a moving ship while
 //             it is up; Save from inside it stores the clock running and the
 //             ship moving, as the user left them. The control: a clock the
-//             user paused (Space) before opening ☰ is stored paused. The help
-//             sheet holds both the same way, and a save made under it (the
-//             page-hide save, fired by hand) stores them running too.
+//             user paused (Space) before opening ☰ is stored paused. The date
+//             pressed with ☰ up closes ☰ and opens the Time panel, whose Play
+//             then runs that paused clock. The help sheet holds both the same
+//             way, and a save made under it (the page-hide save, fired by
+//             hand) stores them running too.
 //   preferences
 //             the ☰ toggles live on keys of their own, never in the journey:
 //             flipping Show ship off and Orbit lines on writes two keys and
@@ -144,6 +146,31 @@ try {
     await sleep(400);
     const paused = await saveFromMenu(page);
     check(paused.astroTimePaused === true, 'menu: a clock the user paused first is stored paused', { astroTimePaused: paused.astroTimePaused });
+    // ☰ yields to the date: the Time panel opens with ☰ closed and its
+    // controls live. Run from the user's own pause, so only Play can move the
+    // clock (closing ☰ would resume a clock that ☰ had paused).
+    await page.click('#planetarium-btn-menu');
+    await sleep(300);
+    await page.click('#time-clock');
+    await sleep(400);
+    const yielded = await page.evaluate(() => ({
+      menu: document.getElementById('planetarium-menu-panel').classList.contains('visible'),
+      time: document.getElementById('time-panel').classList.contains('visible'),
+    }));
+    check(!yielded.menu && yielded.time, 'menu: the date pressed under ☰ closes ☰ and opens the Time panel', yielded);
+    await page.click('#planetarium-time-play');
+    const t4 = await page.evaluate(() => window.__moon.getTimeMs());
+    await sleep(1200);
+    const t5 = await page.evaluate(() => window.__moon.getTimeMs());
+    check(t5 > t4, 'menu: and Play there runs the clock', { t4: iso(t4), t5: iso(t5) });
+    // Left as found: paused by the user, the Time panel closed, and no button
+    // holding focus (a Space on a focused button presses it instead of
+    // toggling the clock). The wait outlasts the pause guard, which refuses a
+    // resume for 350 ms after a pause (a double-click's second half).
+    await page.click('#planetarium-time-pause');
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await sleep(800);
     // The help sheet: running again, then ☰ → Help, and the page-hide save.
     await page.keyboard.press('Space');
     await sleep(400);

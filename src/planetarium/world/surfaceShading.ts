@@ -2275,8 +2275,8 @@ const SURFACE_MAP_FRAGMENT = /* glsl */ `
 	#ifdef DECODE_VIDEO_TEXTURE
 		sampledDiffuseColor = sRGBTransferEOTF( sampledDiffuseColor );
 	#endif
+	if ( DECK_OFF ) sampledDiffuseColor.rgb = albedoContrast( sampledDiffuseColor.rgb );
 	diffuseColor *= sampledDiffuseColor;
-	if ( DECK_OFF ) diffuseColor.rgb = albedoContrast( diffuseColor.rgb );
 #endif
 `;
 
@@ -2443,9 +2443,14 @@ const CLOUD_LIGHT_DECLS = import.meta.env.DEV
  * 1 for every body but the ones the look table names, and 1 is the map
  * EXACTLY — the early return, not a pow that rounds — and the branch is
  * uniform, so the ground pays nothing where it is off. x is the gain, y the
- * pivot luminance. Applied to the ground's albedo alone: the cloud deck shares
- * the globe's air block, and a grade meant for the ground would otherwise
- * read as a grade on the clouds too.
+ * pivot luminance. Applied to the ground's map sample alone. Not the deck's:
+ * the cloud deck shares the globe's air block, and a grade meant for the
+ * ground would otherwise read as a grade on the clouds too. And before the
+ * material's colour multiplies it: that colour is the body's albedo grade
+ * times, on a moon, its eclipse shade (world/albedoGrade), and a gain under 1
+ * on the product lifts the shade with the dark ground: Titan at 0.4 would
+ * draw Saturn's umbra, 0.03 of daylight, at a quarter. So the pivot is the
+ * map's own typical luminance.
  */
 const ALBEDO_CONTRAST_GLSL = /* glsl */ `
 uniform vec2 uAlbedoContrast;

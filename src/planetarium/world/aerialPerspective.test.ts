@@ -53,7 +53,7 @@ import {
   type SurfaceArchetype, OCEAN_BEAM_CAP, OCEAN_BEAM_KNEE, OCEAN_GLINT_CAP,
   SEA_WATER_COLOUR, parseSeaAxisParam,
 } from './surfaceShading';
-import { DEFAULT_ALBEDO_PIVOT, resetSurfaceLookForTests, setSurfaceLookOverride } from './surfaceLook';
+import { DEFAULT_ALBEDO_PIVOT, SURFACE_LOOK, resetSurfaceLookForTests, setSurfaceLookOverride } from './surfaceLook';
 import { createEarthNightShellMaterial } from './earthNightMaterial';
 import { resolveDefine } from '../testing/glslDefine';
 import { CLOUD_FIELD_DIAGNOSTICS } from './cloudField';
@@ -184,15 +184,19 @@ const SEA_SKELETON = '#include <common>\nvoid main() {\n#include <map_fragment>\
   + '#include <normal_fragment_maps>\n#include <opaque_fragment>\n}';
 /** The text through SEA_SKELETON with the whitecaps' define OFF, resolved as
  *  the preprocessor resolves it: the hashes the same skeleton gave at
- *  2eac15ab, before the whitecaps existed, unchanged. */
-const WHITECAPS_OFF_SEA_DEV_FRAGMENT_HASH = '267c2b3ba585cbf8c9e7f699c44ea9bccb819584984a328ac96baa68b7d82e8f';
-const WHITECAPS_OFF_SEA_PROD_FRAGMENT_HASH = '699a83a2dfb547c3a915319e69ec4597e73ee25ba3ef06e43b2ed89a66f2911f';
+ *  2eac15ab, before the whitecaps existed, but for two re-recordings. Saturn's
+ *  ring shadow took the NSSDC radii (every surface pin moved with it), and the
+ *  contrast grade moved onto the map's sample, ahead of the material colour:
+ *  this skeleton and the pair below are the only pins that carry
+ *  <map_fragment>, so only they moved that time. */
+const WHITECAPS_OFF_SEA_DEV_FRAGMENT_HASH = '897e0163c2b4647fe2e24cc2170a2de3f86928b66310e708a88d8c57bd7b1927';
+const WHITECAPS_OFF_SEA_PROD_FRAGMENT_HASH = 'd4504ce250f69cc3e8067d6374351b3c8733746fbf87c9c9341a34894ab5e47b';
 /** The same text with the whitecaps OFF and the lobe along the wind ON: the
  *  base plus the SEA_AXIS read of the wind's axis beside its speed, taken
  *  when the two merged (2026-10-09), so a later edit to the sea chunk is seen
  *  on the default build and not only on the base's. */
-const WHITECAPS_OFF_SEA_AXIS_ON_DEV_FRAGMENT_HASH = '9848b41b735105b3d500cbf3037809590940178e66566e2883834f37b2d7d9b8';
-const WHITECAPS_OFF_SEA_AXIS_ON_PROD_FRAGMENT_HASH = '148eb6f2270d1fcc3001e4cc904c961cc6924897407dab2f0c6f97fda1996091';
+const WHITECAPS_OFF_SEA_AXIS_ON_DEV_FRAGMENT_HASH = '9b86384c1bc81be7f092e91e235f1faf1df2f3b2d9ac63ee72417c771ab1150e';
+const WHITECAPS_OFF_SEA_AXIS_ON_PROD_FRAGMENT_HASH = 'b71932de69b14bbfe9ed669381385d13caa5f7fd19ebaa15a69315227ef6bc10';
 describe('the injected surface shader', () => {
   it('is one text for every body and both tiers', () => {
     // Earth with air, the Moon without, Mars with its own, and the cloud deck.
@@ -746,7 +750,10 @@ describe('the layer rule', () => {
     expect(glsl).toContain('uniform vec2 uAlbedoContrast;');
     expect(glsl).toContain('if ( uAlbedoContrast.x == 1.0 ) return albedo;');
     expect(glsl).toContain('return albedo * pow( luminance / uAlbedoContrast.y, uAlbedoContrast.x - 1.0 );');
-    expect(glsl).toMatch(/diffuseColor \*= sampledDiffuseColor;\s*\n\s*if \( DECK_OFF \) diffuseColor\.rgb = albedoContrast\( diffuseColor\.rgb \);/);
+    // On the map's sample, before the material's colour (the albedo grade
+    // times a moon's eclipse shade) multiplies it, so a gain under 1 cannot
+    // lift an eclipse.
+    expect(glsl).toMatch(/if \( DECK_OFF \) sampledDiffuseColor\.rgb = albedoContrast\( sampledDiffuseColor\.rgb \);\s*\n\s*diffuseColor \*= sampledDiffuseColor;/);
     expect(glsl.match(/albedoContrast\(/g)).toHaveLength(2); // the definition and the one call
     // A fresh block is the map as it is. A body the look table names is seated
     // at augment time, and again whenever the mode seats it — which is how a
@@ -763,6 +770,22 @@ describe('the layer rule', () => {
       const moon = createSurfaceAirFx();
       seatSurfaceLook(moon, 'Moon');
       expect((moon.uAlbedoContrast.value as THREE.Vector2).x).toBe(1);
+    } finally {
+      resetSurfaceLookForTests();
+    }
+  });
+
+  it('seats a moon\'s grade when its surface is built, and a link\'s in place of it', () => {
+    // A moon's air block is written once, at the build (PlanetFactory passes
+    // the moon's name as the seed); nothing re-seats it per frame, so a link
+    // read at boot is what reaches it.
+    const titan = () => augmentSurfaceMaterial(new THREE.MeshStandardMaterial(), 'icy', undefined, 0, undefined, undefined, 'Titan');
+    expect((titan().air.uAlbedoContrast.value as THREE.Vector2).toArray())
+      .toEqual([SURFACE_LOOK.Titan.contrast, SURFACE_LOOK.Titan.contrastPivot]);
+    try {
+      resetSurfaceLookForTests('?titancontrast=0.7');
+      expect((titan().air.uAlbedoContrast.value as THREE.Vector2).toArray())
+        .toEqual([0.7, SURFACE_LOOK.Titan.contrastPivot]);
     } finally {
       resetSurfaceLookForTests();
     }

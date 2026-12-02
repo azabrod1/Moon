@@ -25,6 +25,9 @@
 //   pinch    on a touch canvas two fingers spreading on the chart grow it and
 //            never open the map; a single tap still does.
 //   persist  a committed size survives a save and a reload (the resume path).
+//            The chart and its size are preferences on their own keys
+//            (planetarium-mini-chart, planetarium-mini-chart-size), so the
+//            check reads those keys and asserts the journey carries neither.
 //
 // PASS: every assertion holds. GPU flags as every battery; takes
 // /tmp/moon-browser.lock. Captures land in /tmp/moon-shots/<label>/.
@@ -64,8 +67,8 @@ try {
     await page.waitForFunction(() => { const s = document.getElementById('loading-screen'); return !s || s.classList.contains('hidden') || getComputedStyle(s).display === 'none'; }, null, { timeout: 120_000 });
     await sleep(1500);
     if (chartOn === 'bridge') await page.evaluate(() => window.__moon.setMiniChart(true));
-    // The ☰ toggle is the one writer of the persisted preference; a persist
-    // leg turns the chart on through it so the save carries the chart.
+    // The ☰ toggle is the one writer of the chart's stored preference; a
+    // persist leg turns the chart on through it so its key is written.
     if (chartOn === 'toggle') await page.evaluate(() => document.getElementById('settings-mini-toggle').click());
     await draws(page, 3);
     return page;
@@ -316,12 +319,20 @@ try {
     await page.evaluate(() => document.getElementById('settings-minisize-toggle').click());
     await draws(page, 2);
     const picked = await mini(page);
-    const saved = await page.evaluate(() => {
+    const stored = await page.evaluate(() => {
       window.dispatchEvent(new Event('pagehide'));
       const raw = localStorage.getItem('orbital-sim-planetarium-state');
-      return raw ? JSON.parse(raw) : null;
+      return {
+        saved: raw ? JSON.parse(raw) : null,
+        chart: localStorage.getItem('planetarium-mini-chart'),
+        size: localStorage.getItem('planetarium-mini-chart-size'),
+      };
     });
-    check(saved && saved.miniChartSizePref === picked.sizePref && saved.miniChartPref === true, 'the save carries the size and the chart', { pref: saved?.miniChartSizePref, chart: saved?.miniChartPref });
+    const { saved } = stored;
+    check(stored.chart === 'true' && stored.size === String(picked.sizePref), 'the chart and its size are on their own keys', { chart: stored.chart, size: stored.size, picked: picked.sizePref });
+    // A journey that was never written would carry neither field too.
+    check(saved !== null, 'the journey was saved', { saved: saved !== null });
+    check(saved !== null && !('miniChartPref' in saved) && !('miniChartSizePref' in saved), 'the journey carries neither the chart nor its size', { pref: saved?.miniChartSizePref, chart: saved?.miniChartPref });
     await page.evaluate(() => localStorage.setItem('probe-keep', '1'));
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__moon?.ready?.(), null, { timeout: 120_000 });

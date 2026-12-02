@@ -273,6 +273,40 @@ describe('service worker template: content-addressed tile sets', () => {
     expect(harness.netFetch).toHaveBeenCalledTimes(1);
   });
 
+  it('passes a tile retry on to the network with its cache mode, so the retry gets past the HTTP cache', async () => {
+    // The app fetches a tile that failed again with cache: 'reload', because
+    // a host's refusal can carry a max-age (jsDelivr's 403 says 60 s) and the
+    // browser would answer every retry inside it from its HTTP cache. In
+    // production this worker answers every tile request, so the retry reaches
+    // the host only if the worker forwards the Request itself: forwarding its
+    // URL alone drops the mode and every retry gets the cached refusal again.
+    // Each case boots its own worker, because a tile that arrives is stored
+    // and a second request would be answered from the worker's cache.
+    const forwarded = async (request: Request, cacheStorageRefuses = false) => {
+      const harness = bootWorker(MANIFEST, [], healthyNetwork(), tileHost);
+      if (cacheStorageRefuses) harness.cachesApi.open = async () => { throw new Error('no storage'); };
+      const { responded, waits } = dispatchFetch(harness, request);
+      expect(new Uint8Array(await (await responded!).arrayBuffer())).toEqual(TILE_BYTES);
+      await Promise.all(waits);
+      expect(harness.netFetch).toHaveBeenCalledTimes(1);
+      // What reaches the network is the Request fetch builds from its
+      // arguments, however the worker spells the call.
+      const [input, init] = harness.netFetch.mock.calls[0] as [string | Request, RequestInit | undefined];
+      return new Request(input, init);
+    };
+    const retry = await forwarded(new Request(TILE_URL, { cache: 'reload' }));
+    expect(retry.url).toBe(TILE_URL);
+    expect(retry.cache).toBe('reload');
+    // The fallback taken when CacheStorage refuses to open forwards it too.
+    const retryWithoutStorage = await forwarded(new Request(TILE_URL, { cache: 'reload' }), true);
+    expect(retryWithoutStorage.url).toBe(TILE_URL);
+    expect(retryWithoutStorage.cache).toBe('reload');
+    // A first request keeps the default mode: the worker adds no bypass of its own.
+    const first = await forwarded(new Request(TILE_URL));
+    expect(first.url).toBe(TILE_URL);
+    expect(first.cache).toBe('default');
+  });
+
   it('allows exactly the URL the app builds for a set it names', () => {
     // The allowlist entry and the request come from two different pieces of
     // code — the build's prefix and the app's resolveTileUrl — and a drift

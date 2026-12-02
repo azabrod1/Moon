@@ -3,7 +3,7 @@
 // user left them rather than the way a menu holds them?
 //
 //   node tools/save-probe.mjs --url=http://localhost:5174
-//   node tools/save-probe.mjs --scenario=mission,menu,preferences
+//   node tools/save-probe.mjs --scenario=mission,menu,preferences,resume
 //
 // Scenarios:
 //   mission   a historic mission (Voyager 1, from the Tools popover) stages its
@@ -28,6 +28,14 @@
 //             both toggles; a reload that lands on "Welcome back" → New Journey
 //             keeps them too; and a journey written by an older build, with
 //             the toggles inside it, is read once and copied onto the keys.
+//   resume    "Welcome back" holds the journey still until it is answered: a
+//             reload of a journey left moving with its clock running, with
+//             the prompt left up for 40 s, keeps the stored position and clock
+//             where the reload found them, through a save fired by hand (the
+//             page-hide save) and the 30 s autosave, and both still store the
+//             ship moving and the clock running. Resume then moves the ship
+//             and runs the clock; New Journey, after another reload, stores
+//             the new journey's start, moving.
 //
 // The save is read back from localStorage (PlanetariumStore's key). Boots
 // with storage cleared and the first-run help marked seen, so no modal holds
@@ -38,7 +46,7 @@ import { takeBrowserLock } from './browserLock.mjs';
 
 const arg = (k, d) => { const m = process.argv.find((a) => a.startsWith(`--${k}=`)); return m ? m.slice(k.length + 3) : d; };
 const URL = arg('url', 'http://localhost:5174');
-const SCENARIOS = new Set(arg('scenario', 'mission,menu,preferences').split(','));
+const SCENARIOS = new Set(arg('scenario', 'mission,menu,preferences,resume').split(','));
 const SOFTWARE = process.argv.includes('--software');
 const GPU_ARGS = SOFTWARE
   ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
@@ -299,6 +307,82 @@ try {
     const resaved = await saveFromMenu(legacyPage);
     check(!('showShip' in resaved) && !('labelDistancesMode' in resaved), 'preferences: the next save no longer carries them', { fields: Object.keys(resaved).filter((k) => /^show|Pref$|Mode$|systemSlowdown/.test(k)) });
     await legacyContext.close();
+  }
+
+  // ── resume ──────────────────────────────────────────────────────────────
+  if (SCENARIOS.has('resume')) {
+    console.log('[resume]');
+    const { context, page } = await boot();
+    /** The page-hide save, fired by hand and read back. */
+    const pagehideSave = () => page.evaluate((key) => {
+      localStorage.removeItem(key);
+      window.dispatchEvent(new Event('pagehide'));
+      return JSON.parse(localStorage.getItem(key) ?? 'null');
+    }, SAVE_KEY);
+    const stored = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? 'null'), SAVE_KEY);
+    /** A reload in the same tab (the init script clears storage once per tab)
+     *  up to "Welcome back". */
+    const reloadToPrompt = async () => {
+      await page.goto(`${URL}/?auto=planetarium`, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => document.getElementById('planetarium-resume-prompt')?.classList.contains('visible'), null, { timeout: 180_000 });
+      await sleep(300);
+    };
+    const left = await pagehideSave();
+    check(left?.moving === true && left?.astroTimePaused === false, 'resume: the journey left behind is moving, its clock running',
+      { moving: left?.moving, astroTimePaused: left?.astroTimePaused });
+    await reloadToPrompt();
+    const atPrompt = await stored();
+    check(atPrompt !== null && auApart(atPrompt.positionAU, left.positionAU) < 0.01, 'resume: the reload restored that journey',
+      { auFromLeft: atPrompt && auApart(atPrompt.positionAU, left.positionAU) });
+    await sleep(20_000);
+    console.log('  … 20 s with the prompt up');
+    const byHand = await pagehideSave();
+    const handDetail = {
+      auMoved: byHand && auApart(byHand.positionAU, atPrompt.positionAU),
+      clockMovedMs: byHand && byHand.astroTimeUtcMs - atPrompt.astroTimeUtcMs,
+      moving: byHand?.moving, astroTimePaused: byHand?.astroTimePaused,
+    };
+    check(byHand !== null && handDetail.auMoved < 1e-6 && Math.abs(handDetail.clockMovedMs) < 1000,
+      'resume: a save fired by hand 20 s into the prompt stores the journey where the reload found it', handDetail);
+    check(byHand?.moving === true && byHand?.astroTimePaused === false, 'resume: and stores the ship moving, the clock running', handDetail);
+    // Cleared, so what is read next can only be the autosave's.
+    await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY);
+    await sleep(22_000);
+    const autosaved = await stored();
+    const autoDetail = {
+      written: autosaved !== null,
+      auMoved: autosaved && auApart(autosaved.positionAU, atPrompt.positionAU),
+      clockMovedMs: autosaved && autosaved.astroTimeUtcMs - atPrompt.astroTimeUtcMs,
+      moving: autosaved?.moving, astroTimePaused: autosaved?.astroTimePaused,
+      promptUp: await page.evaluate(() => document.getElementById('planetarium-resume-prompt')?.classList.contains('visible')),
+    };
+    check(autoDetail.promptUp && autosaved !== null && autoDetail.auMoved < 1e-6 && Math.abs(autoDetail.clockMovedMs) < 1000,
+      'resume: the autosave 42 s into the prompt stores the journey where the reload found it', autoDetail);
+    check(autosaved?.moving === true && autosaved?.astroTimePaused === false, 'resume: and stores the ship moving, the clock running', autoDetail);
+    await page.click('#resume-btn-continue');
+    await sleep(1500);
+    const r1 = await pagehideSave();
+    await sleep(2000);
+    const r2 = await pagehideSave();
+    const resumed = {
+      auMoved: r1 && r2 && auApart(r2.positionAU, r1.positionAU),
+      clockMovedMs: r1 && r2 && r2.astroTimeUtcMs - r1.astroTimeUtcMs,
+      moving: r2?.moving, astroTimePaused: r2?.astroTimePaused,
+    };
+    check(resumed.auMoved > 1e-4 && resumed.clockMovedMs > 1000 && resumed.moving === true && resumed.astroTimePaused === false,
+      'resume: Resume moves the ship and runs the clock again', resumed);
+    await reloadToPrompt();
+    await page.click('#resume-btn-new');
+    await sleep(1500);
+    const fresh = await pagehideSave();
+    const fresh0 = { x: 0.28, y: 0.015, z: 0.04 };
+    const freshDetail = {
+      auFromStart: fresh && auApart(fresh.positionAU, fresh0), moving: fresh?.moving, astroTimePaused: fresh?.astroTimePaused,
+      visited: fresh?.visitedPlanets,
+    };
+    check(fresh !== null && freshDetail.auFromStart < 0.01 && fresh.moving === true && fresh.astroTimePaused === false,
+      'resume: New Journey stores the new journey\'s start, moving with its clock running', freshDetail);
+    await context.close();
   }
 } finally {
   await browser.close();

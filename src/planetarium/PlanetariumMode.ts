@@ -38,6 +38,7 @@ import {
   SUN_POLE_RA_DEG,
   type PlanetData,
   LIGHT_SPEED_AU_PER_S,
+  LIGHT_SPEED_KM_PER_S,
 } from './planets/planetData';
 import { applySunGlowTier, createAtmosphereMaterial, createMoonMeshes, lodMeasurementRelevant, markStreamedGround, prebuildGeometryStep, setWarmEligibleMoonParents, sphereWidthSegments, upgradeGeometryOnApproach, wantsGeometryPrebuild, ATMOSPHERES, ATMOSPHERE_SHELL_SCALES, type MoonMesh, type PlanetMesh } from './PlanetFactory';
 import { PLANET_TEXTURE_FILES, SwapSlot, abandonDiscretionaryRelease, abandonReleaseWithoutReason, handBackFor, appliedNormalHeldBytes, appliedTierHeldBytes, armArrivalWarmGoal, arrivalUpgradeTier, arrivalWarmGoalsExpired, bindKtx2TierLoader, bindTierAdmission, canAttempt, cancelTextureUpgrade, disarmArrivalWarmGoal, earnedUpgradeTier, expireTierRelease, ladderMapReferenceWidth, materialColorMap, needsUpgradeCover, normalUpgradePending, pumpArrivalWarmGoal, reachableTopTier, releaseCandidate, releaseExpired, releaseOffer, resolveTierFile, resolveUpgradeTier, tierUploadBytes, trackReleaseBand, upgradeComplete, upgradeNormalOnApproach, upgradeTextureOnApproach, UPGRADE_TRIGGER_FRACTION, type HandBack, type NormalUpgrade, type TextureUpgrade, type TierAdmission } from './world/textureLadder';
@@ -410,7 +411,7 @@ import { snapConstellations } from './data/constellationGeometry';
 import { getMoonsByPlanet, MOONS, type MoonData } from './planets/moonData';
 import { RideFrame, RIDE_MOON_FULL_RADII, moonRideOffAU, relativeBodyVelocity, RIDE_PLANET_OFF_FACTOR } from './rideFrame';
 import { RING_CONFIGS, type RingStyle } from './planets/rings';
-import { filterDeckRows, groupDeckBodies, observeArrivalAction, type DeckRow } from './deckLogic';
+import { filterDeckRows, groupDeckBodies, observeArrivalAction, pickDeckRow, type DeckRow } from './deckLogic';
 import {
   advanceBodyCap,
   autopilotAimBlend,
@@ -2674,6 +2675,14 @@ export class PlanetariumMode {
   /** Set when a tool was entered from a map card, so leaving it reopens the map. */
   private reopenMapAfterTool = false;
   private deferredResumePromptState: PlanetariumState | null = null;
+  /** "Welcome back" holds the restored journey still until it is answered:
+   *  the ship stopped and the clock paused from the restore on (the load
+   *  runs on under the loader before the prompt shows), and both given back
+   *  on Resume. The two flags are what the journey had, so a save made
+   *  meanwhile stores it as the user left it. */
+  private resumePromptHold = false;
+  private resumeShipAfterPrompt = false;
+  private resumeTimeAfterPrompt = false;
   private resumeShipAfterMenu = false;
   private resumeTimeAfterMenu = false;
   /** The disarm timer of an armed ☰ New Journey row; null while it is not
@@ -3720,6 +3729,7 @@ export class PlanetariumMode {
         const journey = migrateLegacyJourney(savedState);
         this.restoreState(journey);
         this.deferredResumePromptState = journey;
+        this.holdForResumePrompt();
       } else if (savedState) {
         this.restoreState(migrateLegacyJourney(savedState));
       } else {
@@ -5212,10 +5222,16 @@ export class PlanetariumMode {
 
   async showDeferredResumePromptIfNeeded(): Promise<void> {
     const savedState = this.deferredResumePromptState;
-    if (!savedState || !this.active) return;
+    if (!savedState || !this.active) {
+      this.releaseResumePromptHold(true);
+      return;
+    }
 
     this.deferredResumePromptState = null;
     const shouldResume = await this.resumePrompt.ask(savedState);
+    // Resume (or a deactivation that gave the prompt up) carries on with the
+    // journey as it was left; New Journey replaces it below.
+    this.releaseResumePromptHold(shouldResume || !this.active);
     if (!this.active || shouldResume) return;
 
     this.observatoryExcursion = null;
@@ -5226,6 +5242,30 @@ export class PlanetariumMode {
     this.restoreState(createDefaultPlanetariumState());
     this.pointTowardMercury();
     this.showIntroText();
+  }
+
+  /** Stop the restored ship and pause its clock while "Welcome back" waits. */
+  private holdForResumePrompt() {
+    this.resumeShipAfterPrompt = this.player.moving;
+    this.resumeTimeAfterPrompt = !this.timeState.paused;
+    this.player.moving = false;
+    this.timeState.paused = true;
+    this.resumePromptHold = true;
+    this.updateTimeUI();
+  }
+
+  /** End the hold. `restore` gives the ship and the clock back as the
+   *  journey had them; without it the caller is replacing the journey. */
+  private releaseResumePromptHold(restore: boolean) {
+    if (!this.resumePromptHold) return;
+    this.resumePromptHold = false;
+    if (restore) {
+      if (this.resumeShipAfterPrompt) this.player.moving = true;
+      if (this.resumeTimeAfterPrompt) this.timeState.paused = false;
+    }
+    this.resumeShipAfterPrompt = false;
+    this.resumeTimeAfterPrompt = false;
+    this.updateTimeUI();
   }
 
   deactivate(): void {
@@ -5280,6 +5320,10 @@ export class PlanetariumMode {
     // teardown below (excursion drop, landed exit, save) then applies to the
     // restored journey exactly as it would for a non-tutorialing player.
     if (this.tutorial) this.stopTutorial({ restore: true, sync: true });
+    // An unanswered "Welcome back" leaves with the journey as it was: the
+    // ship and the clock go back before the save below, since the cancel
+    // resolves the prompt only after this method has returned.
+    this.releaseResumePromptHold(true);
     this.resumePrompt.cancel();
     this.bottomBar.closeStats();
     this.bottomBar.closeTime();
@@ -10718,8 +10762,10 @@ export class PlanetariumMode {
     // keyboard while it's up: no shortcut — not the Esc cascade, not T/O/P, the
     // time keys, or Space — may act on the scene behind it (T otherwise opens
     // the deck under the prompt and Enter commits a real teleport). It resolves
-    // only through its own on-screen buttons.
-    if (this.resumePrompt.isVisible()) return;
+    // only through its own on-screen buttons. Its hold starts at the restore,
+    // before the prompt shows, and keys pressed under the loader meanwhile
+    // must not start the held ship or clock either.
+    if (this.resumePrompt.isVisible() || this.resumePromptHold) return;
 
     // Escape always works — even while typing in the deck search. In full
     // screen it reaches this cascade only where app/fullscreen.ts could lock
@@ -11145,13 +11191,13 @@ export class PlanetariumMode {
    *  script `moving` themselves — reviving under any of those fights them. */
   private reviveParkedShip() {
     if (this.player.moving) return;
-    if (this.menuPanel.isOpen() || this.isHelpOpen()) return;
+    if (this.menuPanel.isOpen() || this.isHelpOpen() || this.resumePromptHold) return;
     if (this.tutorial || this.isMissionActive()) return;
     this.player.moving = true;
   }
 
   private formatSystemSpeed(speedMultiplier: number): string {
-    const kmPerS = speedMultiplier * 299792.458;
+    const kmPerS = speedMultiplier * LIGHT_SPEED_KM_PER_S;
     if (kmPerS < 1000) return Math.round(kmPerS) + ' km/s';
     return Math.round(kmPerS / 1000) + 'k km/s';
   }
@@ -13738,6 +13784,13 @@ export class PlanetariumMode {
     if (flightZone) {
       flightZone.addEventListener('pointerdown', (event) => {
         event.preventDefault();
+        // One finger steers: a second one down while the first is held is
+        // ignored, so a two-finger gesture never swings the steering to the
+        // newer touch. Held means still captured: a touch whose capture went
+        // without a pointerup reaching the zone cannot lock the next one out.
+        const held = this.activeFlightTouchId;
+        if (held !== null && held !== event.pointerId
+          && ((flightZone as HTMLElement).hasPointerCapture?.(held) ?? true)) return;
         (flightZone as HTMLElement).setPointerCapture?.(event.pointerId);
         this.activeFlightTouchId = event.pointerId;
         this.setFlightTouchFromPoint(event.clientX, event.clientY);
@@ -13759,6 +13812,7 @@ export class PlanetariumMode {
       flightZone.addEventListener('pointerup', clearFlightTouch);
       flightZone.addEventListener('pointercancel', clearFlightTouch);
       flightZone.addEventListener('pointerleave', clearFlightTouch);
+      flightZone.addEventListener('lostpointercapture', clearFlightTouch);
     }
 
     // The deck — cluster buttons open their tab; commits happen on the rows.
@@ -16345,10 +16399,11 @@ export class PlanetariumMode {
     if (!list) return;
     const query = (document.getElementById('deck-search') as HTMLInputElement | null)?.value ?? '';
     const rows = Array.from(list.querySelectorAll<HTMLElement>('.pk-row'));
-    const keep = filterDeckRows(query, rows.map((row): DeckRow => ({
+    const deckRows = rows.map((row): DeckRow => ({
       name: row.dataset.name ?? '',
       parent: row.dataset.parent,
-    })));
+    }));
+    const keep = filterDeckRows(query, deckRows);
     let anyVisible = false;
     rows.forEach((row, i) => {
       row.style.display = keep[i] ? '' : 'none';
@@ -16358,6 +16413,15 @@ export class PlanetariumMode {
     if (empty) empty.style.display = anyVisible ? 'none' : 'block';
     for (const row of list.querySelectorAll('.pk-row.hl')) row.classList.remove('hl');
     this.deckHl = -1;
+    // A typed query marks the row Enter will take, so the list shows it
+    // before the press: the body whose own name matches best, never the
+    // planet kept above a matching moon as its group's header. The arrow
+    // keys move on from it.
+    if (!query.trim()) return;
+    const pick = pickDeckRow(query, deckRows, keep);
+    if (pick < 0) return;
+    const visible = rows.filter((_, i) => keep[i]);
+    this.setDeckHighlight(list, visible, visible.indexOf(rows[pick]));
   }
 
   private deckVisibleRows(list: HTMLElement): HTMLElement[] {
@@ -16371,17 +16435,24 @@ export class PlanetariumMode {
     if (!list) return;
     const rows = this.deckVisibleRows(list);
     if (!rows.length) return;
-    const i = Math.max(0, Math.min(rows.length - 1, this.deckHl + dir));
+    this.setDeckHighlight(list, rows, Math.max(0, Math.min(rows.length - 1, this.deckHl + dir)));
+  }
+
+  /** Mark visible row `i` as the highlight and scroll it into the list's view. */
+  private setDeckHighlight(list: HTMLElement, rows: HTMLElement[], i: number) {
     for (const row of list.querySelectorAll('.pk-row.hl')) row.classList.remove('hl');
-    rows[i].classList.add('hl');
-    this.deckHl = i;
     const row = rows[i];
+    if (!row) return;
+    row.classList.add('hl');
+    this.deckHl = i;
     const overshoot = row.offsetTop + row.offsetHeight - (list.scrollTop + list.clientHeight);
     if (overshoot > 0) list.scrollTop += overshoot + 6;
     if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop - 6;
   }
 
-  /** Enter commits the highlighted row, or the first visible one. */
+  /** Enter commits the highlighted row: the typed query's best match, which
+   *  filterDeckList marks, or the row the arrow keys moved to. With neither
+   *  (no query, no arrows), the first visible row. */
   private commitDeckHighlight() {
     const list = document.getElementById('deck-list');
     if (!list) return;
@@ -23575,11 +23646,15 @@ export class PlanetariumMode {
     // ship while they are up, and put both back when they close. A save made
     // meanwhile (Save sits in the menu; the autosave and the page-hide save
     // run under either) records them as they will be once the sheet closes,
-    // not as the sheet holds them.
+    // not as the sheet holds them. "Welcome back" holds them the same way
+    // until it is answered.
     const menuOpen = this.menuPanel.isOpen();
     const helpOpen = this.helpModal.isOpen();
-    const clockHeld = (menuOpen && this.resumeTimeAfterMenu) || (helpOpen && this.resumeTimeAfterHelp);
-    const shipHeld = (menuOpen && this.resumeShipAfterMenu) || (helpOpen && this.resumeShipAfterHelp);
+    const promptHold = this.resumePromptHold;
+    const clockHeld = (menuOpen && this.resumeTimeAfterMenu) || (helpOpen && this.resumeTimeAfterHelp)
+      || (promptHold && this.resumeTimeAfterPrompt);
+    const shipHeld = (menuOpen && this.resumeShipAfterMenu) || (helpOpen && this.resumeShipAfterHelp)
+      || (promptHold && this.resumeShipAfterPrompt);
     const journey: PlanetariumState = {
       positionAU: { x: this.player.posX, y: this.player.posY, z: this.player.posZ },
       headingRad: this.player.heading,
@@ -24234,6 +24309,7 @@ export class PlanetariumMode {
       paused: this.timeState.paused,
       surfaceView: this.landedView === 'surface',
       helpOpen: this.isHelpOpen(),
+      resumePromptOpen: this.resumePromptHold,
       missionActive: this.isMissionActive(),
       tutorialActive: this.tutorial !== null,
     }));

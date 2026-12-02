@@ -8,6 +8,9 @@
  *    Resume button, in the reader's eye line, so a second word is noise;
  *  - the Help modal: a full-screen sheet over a backdrop whose own freeze
  *    is restored on close — there is no scene to be paused over;
+ *  - "Welcome back": the same, a full-screen prompt that holds the restored
+ *    journey still until it is answered, and the badge's Space would not
+ *    reach the scene under it;
  *  - a historic mission: a milestone pauses the clock and THEN flies its
  *    arc, and "Paused" over a ship visibly in flight would be a lie;
  *  - the guided tutorial: the card is the narrator, and on a phone it sits
@@ -24,6 +27,8 @@ export interface PauseBadgeInput {
   surfaceView: boolean;
   /** The Help modal is up. */
   helpOpen: boolean;
+  /** "Welcome back" is holding the restored journey. */
+  resumePromptOpen: boolean;
   /** A historic journey is running its milestones. */
   missionActive: boolean;
   /** The guided tutorial is running. */
@@ -34,6 +39,7 @@ export function pauseBadgeVisible(input: PauseBadgeInput): boolean {
   return input.paused
     && !input.surfaceView
     && !input.helpOpen
+    && !input.resumePromptOpen
     && !input.missionActive
     && !input.tutorialActive;
 }

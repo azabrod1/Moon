@@ -39,6 +39,13 @@ describe('computeStats', () => {
     expect(stats.speedKmS).toBeCloseTo(LIGHT_SPEED_AU_PER_S * 2 * KM_PER_AU, 3);
   });
 
+  it('reads 2c as twice the defined speed of light, 299,792.458 km/s', () => {
+    // Exact by the SI definition of the metre, so an independent number,
+    // not the constant checked against itself.
+    const stats = computeStats(1, 0, 0, LIGHT_SPEED_AU_PER_S * 2, 0, 0, positions({}));
+    expect(stats.speedKmS).toBeCloseTo(599_584.916, 3);
+  });
+
   it('picks the nearest planet by 3D distance, ignoring bodies with no position', () => {
     const stats = computeStats(1, 0, 0, 0, 0, 0, positions({
       Mars: [1, 0, 0.5],

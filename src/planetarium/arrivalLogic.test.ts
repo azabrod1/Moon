@@ -1972,6 +1972,36 @@ describe('the braked exit: how long a pass crawls once the approach is over', ()
     expect(exitOf(inp, lane, onLine)).toBe(Infinity);
   });
 
+  it('a dial too slow to reach 10 R answers Infinity before flying the run, and the pick holds', () => {
+    // A system dial at zero leaves only the cruise share of the speed blend,
+    // and that is zero where a standoff sits deep inside its system (Mars,
+    // Earth, Pluto). No run at that dial can get out, so the measure says so
+    // without stepping: thirty moonlets beside the exit leg would make every
+    // stepped run slow, and twenty calls still take a moment.
+    const inp0 = ringlessNeptune();
+    const R = inp0.renderedR;
+    const lane = planetFanLane(inp0, 0, 0);
+    const crowd = Array.from({ length: 30 }, (_, i) => parkedAt(exitLegPoint(inp0, lane, 6 + 0.1 * i, 6)));
+    const nearZeroDial = 1e-9 / KM_PER_AU;
+    const started = performance.now();
+    for (let i = 0; i < 20; i++) {
+      expect(exitOf(inp0, lane, crowd, { commanded: nearZeroDial })).toBe(Infinity);
+    }
+    expect(performance.now() - started).toBeLessThan(20);
+
+    // The pick is the one a truncated run gave: every lane reads dirty (its
+    // lane run truncates) and unbraked (no window reached), every exit reads
+    // Infinity, so they tie and the most lit, the sunward lane, ships.
+    const sunDir = inp0.targetPos.clone().multiplyScalar(-1).normalize();
+    const shell: LaneBody = {
+      pos: inp0.targetPos.clone().addScaledVector(sunDir, 0.05 * R),
+      velAUPerS: new THREE.Vector3(),
+      governedRadiusAU: 1.1 * R,
+    };
+    const inp: ArrivalInputs = { ...inp0, laneBodies: [shell], commandedAUPerS: nearZeroDial };
+    expect(dropOffSunDeg(arrivalPose(inp), inp.targetPos)).toBeCloseTo(0, 6);
+  });
+
   it('where the whole-run lane and the braked exit disagree, the band ships the most lit short crawl', () => {
     // Every lane dirty, none braked by it: a lane body a tenth wider than
     // Neptune, its centre nudged 0.05 R sunward, dents each pass by how

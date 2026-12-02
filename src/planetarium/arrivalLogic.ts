@@ -1669,7 +1669,8 @@ export function scoreApproachLaneDetail(
  *
  * Returns Infinity for a run that has not reached `exitDistAU` within its
  * step budget: fail-closed, so a truncated run ranks behind every run that
- * finished.
+ * finished. A dial too slow to carry the ship that far within the budget
+ * gets the same answer at once, without flying the run.
  */
 export function brakedExitSeconds(
   dropPos: THREE.Vector3,
@@ -1696,6 +1697,18 @@ export function brakedExitSeconds(
   // The budget adds the exit leg past perigee at the dial, since this run
   // goes further out than the lane score's.
   const maxSteps = laneSimMaxSteps(dropDist - R, R, commandedAUPerS, (exitDistAU + R) / commanded);
+  // The ship never flies faster than the dial, so if the dial over the whole
+  // budget cannot cover the line from the drop out to `exitDistAU`, the run
+  // would truncate: answer now rather than fly it. A system dial at zero
+  // leaves a standoff deep in its system (Mars, Earth, Pluto) no speed at
+  // all, and flying those runs to the budget cost a jump 50 ms.
+  const dropToTarget = targetPos.clone().sub(dropPos);
+  const alongToPerigee = dropToTarget.dot(dir);
+  const perigeeDistSq = Math.max(dropToTarget.lengthSq() - alongToPerigee * alongToPerigee, 0);
+  const exitCenterDist = R + exitDistAU;
+  const pathToExitAU = alongToPerigee +
+    Math.sqrt(Math.max(exitCenterDist * exitCenterDist - perigeeDistSq, 0));
+  if (commanded * maxSteps * DT_S < pathToExitAU * (1 - 1e-6)) return Infinity;
   const windowInnerAU = APPROACH_WINDOW_INNER_RADII * R;
   const windowOuterAU = APPROACH_WINDOW_OUTER_SHARE * dropDist;
 

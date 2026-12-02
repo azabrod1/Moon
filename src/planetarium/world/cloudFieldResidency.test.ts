@@ -37,6 +37,8 @@ interface Decoded { page: number }
 interface PendingLoad {
   page: number;
   signal: AbortSignal;
+  /** Asked to fetch past the HTTP cache. */
+  reload: boolean;
   resolve: (d: Decoded) => void;
   reject: (e: unknown) => void;
 }
@@ -62,8 +64,8 @@ class World {
     this.residency = new CloudFieldResidency<Decoded>({
       layers,
       wantTexelPx: 1,
-      load: (page, signal) => new Promise<Decoded>((resolve, reject) => {
-        this.loads.push({ page, signal, resolve, reject });
+      load: (page, signal, opts) => new Promise<Decoded>((resolve, reject) => {
+        this.loads.push({ page, signal, reload: opts.reload, resolve, reject });
       }),
       upload: (d, layer, step) => { this.uploads.push({ page: d.page, layer, step }); },
       writeEntry: (page, r, g) => {
@@ -391,6 +393,34 @@ describe('eviction', () => {
     expect(w.loads.length).toBe(4);
     // Said once a session.
     expect(w.warnings.length).toBe(1);
+  });
+
+  it('fetches a page retried after a failure past the HTTP cache, and plainly once it has landed', async () => {
+    // A host may send its refusal with a max-age (jsDelivr's 403 says 60 s);
+    // a plain retry inside it is answered from Chromium's cache, never asked.
+    const w = new World(1);
+    w.demand.set(1, 2);
+    w.step(0);
+    expect(w.loads.map((l) => [l.page, l.reload])).toEqual([[1, false]]);
+    w.loads.at(-1)!.reject(new Error('HTTP 403'));
+    await flush();
+    w.step(CLOUD_PAGE_RETRY_MS + 16);
+    expect(w.loads.map((l) => [l.page, l.reload])).toEqual([[1, false], [1, true]]);
+    // Landed: the streak is over, so the page's next load asks plainly.
+    const t = await makeResident(w, 1, CLOUD_PAGE_RETRY_MS + 32);
+    expect(w.r(1)).toBeGreaterThan(0);
+    w.demand.set(1, Number.POSITIVE_INFINITY);
+    w.demand.set(2, 1);
+    w.run(t, t + CLOUD_PAGE_FADE_OUT_MS + 64);
+    expect(w.loads.at(-1)).toMatchObject({ page: 2, reload: false });
+    await w.resolve(2);
+    w.run(t + CLOUD_PAGE_FADE_OUT_MS + 80, t + 2 * (CLOUD_PAGE_FADE_OUT_MS + CLOUD_PAGE_DWELL_MS));
+    expect(w.r(1)).toBe(0);
+    w.demand.set(2, Number.POSITIVE_INFINITY);
+    w.demand.set(1, 1);
+    const later = t + 2 * (CLOUD_PAGE_FADE_OUT_MS + CLOUD_PAGE_DWELL_MS) + 16;
+    w.run(later, later + CLOUD_PAGE_FADE_OUT_MS + 64);
+    expect(w.loads.at(-1)).toMatchObject({ page: 1, reload: false });
   });
 
   it('turns a fading victim back from where it stands, with no reload, when it is wanted again', async () => {

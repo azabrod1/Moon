@@ -201,6 +201,115 @@ describe('loadStreamedTexture', () => {
     land();
   });
 
+  it('fetches a reload past the HTTP cache, and every other load exactly as it always was', async () => {
+    setBitmapProbeForTests(true);
+    const inits: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: Record<string, unknown>) => {
+      inits.push(init);
+      return { ok: true, blob: async () => new Blob() };
+    }));
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => fakeBitmap()));
+    const plain = vi.fn();
+    const reload = vi.fn();
+    // The texture ladder and the durable seam pass no options at all.
+    loadStreamedTexture('textures/tiles/mercury.v2/16k/7_1.webp', plain, vi.fn());
+    await flush();
+    loadStreamedTexture('textures/tiles/mercury.v2/16k/5_1.webp', reload, vi.fn(), undefined, undefined, { reload: true });
+    await flush();
+    expect(plain).toHaveBeenCalledTimes(1);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(inits).toHaveLength(2);
+    expect(Object.keys(inits[0])).toEqual(['signal']);
+    expect(inits[1]).toMatchObject({ cache: 'reload' });
+    expect(inits[1].signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('never joins a reload to a plain transfer in the air, while plain callers still share theirs', async () => {
+    setBitmapProbeForTests(true);
+    const inits: Array<{ cache?: string; signal: AbortSignal }> = [];
+    let land!: () => void;
+    const gate = new Promise<void>((r) => { land = r; });
+    const fetchSpy = vi.fn(async (_url: string, init: { cache?: string; signal: AbortSignal }) => {
+      inits.push(init);
+      await gate;
+      return { ok: true, blob: async () => new Blob() };
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => fakeBitmap()));
+    const url = 'textures/tiles/earth-bump/2k/5_2.webp';
+    const loads = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
+    loadStreamedTexture(url, loads[0], vi.fn());
+    loadStreamedTexture(url, loads[1], vi.fn(), undefined, undefined, { reload: true });
+    loadStreamedTexture(url, loads[2], vi.fn());
+    loadStreamedTexture(url, loads[3], vi.fn(), undefined, undefined, { reload: true });
+    await flush();
+    // One plain transfer for the two plain callers, one reload for the two
+    // reloads: the plain one may be what the cache is answering with a
+    // refusal it was told to keep.
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(inits.map((i) => i.cache)).toEqual([undefined, 'reload']);
+    land();
+    await flush();
+    await flush();
+    for (const l of loads) expect(l).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends a reload transfer when its last caller drops it, and forgets a settled one', async () => {
+    setBitmapProbeForTests(true);
+    const signals: AbortSignal[] = [];
+    let status = 403;
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: { signal: AbortSignal }) => {
+      signals.push(init.signal);
+      return { ok: status === 200, status, blob: async () => new Blob() };
+    }));
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => fakeBitmap()));
+    const url = 'textures/tiles/mercury.v2/16k/3_2.webp';
+    const reload = { reload: true };
+    const failed = vi.fn();
+    loadStreamedTexture(url, vi.fn(), failed, undefined, undefined, reload);
+    await flush();
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(String((failed.mock.calls[0][0] as Error).message)).toContain('HTTP 403');
+    // The refusal is not held for the next retry: it asks the host again.
+    status = 200;
+    const landed = vi.fn();
+    loadStreamedTexture(url, landed, vi.fn(), undefined, undefined, reload);
+    await flush();
+    expect(signals).toHaveLength(2);
+    expect(landed).toHaveBeenCalledTimes(1);
+    // A reload whose only caller lets go is aborted like a plain one.
+    let hold!: () => void;
+    const gate = new Promise<void>((r) => { hold = r; });
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: { signal: AbortSignal }) => {
+      signals.push(init.signal);
+      await gate;
+      return { ok: true, blob: async () => new Blob() };
+    }));
+    const caller = new AbortController();
+    loadStreamedTexture(url, vi.fn(), vi.fn(), undefined, caller.signal, reload);
+    await flush();
+    expect(signals).toHaveLength(3);
+    caller.abort();
+    expect(signals[2].aborted).toBe(true);
+    hold();
+  });
+
+  it('never drinks the boot fetch-warm for a reload', async () => {
+    setBitmapProbeForTests(true);
+    const fetchSpy = vi.fn(async () => ({ ok: true, blob: async () => new Blob() }));
+    vi.stubGlobal('fetch', fetchSpy);
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => fakeBitmap()));
+    const warmed = Promise.resolve({ ok: true, blob: async () => new Blob() });
+    vi.stubGlobal('__bootTexWarm', new Map([['textures/warm-reload.webp', warmed]]));
+    const onLoad = vi.fn();
+    loadStreamedTexture('textures/warm-reload.webp', onLoad, vi.fn(), undefined, undefined, { reload: true });
+    await flush();
+    // The warm is a plain fetch, so a reload goes to the network instead.
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(onLoad).toHaveBeenCalledTimes(1);
+    expect(takeBootWarmResponse('textures/warm-reload.webp')).toBe(warmed);
+  });
+
   it('delivers a pre-flipped bitmap texture when the probe passes', async () => {
     setBitmapProbeForTests(true);
     const bitmap = fakeBitmap();

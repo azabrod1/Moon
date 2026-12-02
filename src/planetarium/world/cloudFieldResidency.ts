@@ -53,7 +53,8 @@
  *   (`uploadStep`); the entry is written after the second, with a fade of
  *   zero, so no draw ever samples a layer half written.
  * - Failure. A load that rejects or outlives the deadline cools its page down
- *   (8 s, doubling up to four times) and is said once a session.
+ *   (8 s, doubling up to four times) and is said once a session. The page's
+ *   next load asks for its files past the HTTP cache, until one lands.
  *
  * FADES. A page fades in over 600 ms and out over 300 ms, ease-in-out, from
  * wherever it stands: one progress per page, run forward or back, so a
@@ -119,8 +120,10 @@ export interface CloudFieldResidencyDeps<D> {
    *  a page has detail to add (`profile.wantTexelPx`). */
   wantTexelPx: number;
   /** Fetch and decode one page (`row * 16 + col`); rejects on failure. The
-   *  signal aborts when the residency gives the page up. */
-  load(page: number, signal: AbortSignal): Promise<D>;
+   *  signal aborts when the residency gives the page up. `reload` is set on a
+   *  page that has failed since it last landed: fetch it past the HTTP cache,
+   *  which may be holding the host's refusal. */
+  load(page: number, signal: AbortSignal, opts: { reload: boolean }): Promise<D>;
   /** Write one step of a decoded page into a layer: step 0 level 0, step 1
    *  levels 1 to 11. */
   upload(decoded: D, layer: number, step: 0 | 1): void;
@@ -518,7 +521,7 @@ export class CloudFieldResidency<D> {
     this.pipePage = p;
     this.pipeController = controller;
     this.pipeStartedMs = now;
-    this.deps.load(p, controller.signal).then(
+    this.deps.load(p, controller.signal, { reload: this.failStreak[p] > 0 }).then(
       (decoded) => {
         if (gen !== this.pipeGen || this.stage !== 'loading') return;
         this.pipeDecoded = decoded;

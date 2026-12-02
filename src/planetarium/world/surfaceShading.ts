@@ -210,6 +210,7 @@ import {
   surfaceGroundTexture,
 } from './surfaceDetailNoise';
 import { PLANETS } from '../planets/planetData';
+import { SATURN_RING_BANDS, SATURN_RING_OUTER_FADE_START, STRIP_WIDTH } from '../planets/rings';
 import { createHazeAirUniforms, hazeCacheCompiled, hazeProbeCompiled, hazeSurfaceDeclsGlsl } from '../../app/hazeCache';
 import { smootherstep } from '../../shared/math/smoothstep';
 
@@ -1344,24 +1345,34 @@ if (GROUND_ON(uWaterGloss > 0.0)) {
 #endif
 }`;
 
+// Saturn's landmarks on its ring strip (planets/rings.ts, from the NSSDC's
+// radii in km), as the shadow's smooth shapes are centred and sized on them.
+const RING_CASSINI_CENTRE = (SATURN_RING_BANDS.bOuter + SATURN_RING_BANDS.aInner) / 2;
+const RING_CASSINI_HALF = (SATURN_RING_BANDS.aInner - SATURN_RING_BANDS.bOuter) / 2;
+const RING_ENCKE_CENTRE = (SATURN_RING_BANDS.enckeInner + SATURN_RING_BANDS.enckeOuter) / 2;
+const ringT = (t: number): string => t.toFixed(4);
+
 // Analytic stand-in for Saturn's ring opacity across the annulus (t: 0 inner …
 // 1 outer), used only for the shadow it casts — the major features that read on
 // the globe are the dense B ring, the clear Cassini Division, and the slightly
-// thinner A ring. This mirrors the band layout painted by paintRing('saturn') in
-// planets/rings.ts; keep the two in step so the cast shadow lines up with the
-// ring that casts it (this is a coarse re-derivation, not a shared source).
+// thinner A ring. The shapes are smooth and the shader's own; where they sit
+// is the painter's table (SATURN_RING_BANDS), so the cast shadow lines up with
+// the ring that casts it. The Cassini dip is a Gaussian three quarters of the
+// gap's half-width and the Encke dip one under a texel of the strip, so each
+// stays inside the gap it stands for; the A ring's thinning ramps across the
+// outer half of the Division to as far into the A ring.
 export const RING_SHADOW_OPACITY_GLSL = /* glsl */ `
 float ringShadowOpacity(float t) {
   if (t < 0.0 || t > 1.0) return 0.0;
   float a = 0.9;
-  a *= mix(0.4, 1.0, smoothstep(0.02, 0.18, t));         // C ring (faint inner)
-  a *= mix(1.0, 0.8, smoothstep(0.58, 0.66, t));         // A ring a touch thinner than B
-  float cas = (t - 0.6) / 0.022;                          // squared explicitly: pow() of a
+  a *= mix(0.4, 1.0, smoothstep(0.02, ${ringT(SATURN_RING_BANDS.cOuter)}, t));         // C ring (faint inner)
+  a *= mix(1.0, 0.8, smoothstep(${ringT(RING_CASSINI_CENTRE)}, ${ringT(2 * SATURN_RING_BANDS.aInner - RING_CASSINI_CENTRE)}, t));         // A ring a touch thinner than B
+  float cas = (t - ${ringT(RING_CASSINI_CENTRE)}) / ${ringT(0.75 * RING_CASSINI_HALF)};                          // squared explicitly: pow() of a
   a *= 1.0 - 0.92 * exp(-cas * cas);                      // negative base is undefined in GLSL — Cassini
-  float enk = (t - 0.83) / 0.008;
+  float enk = (t - ${ringT(RING_ENCKE_CENTRE)}) / ${ringT(0.8 / STRIP_WIDTH)};
   a *= 1.0 - 0.6 * exp(-enk * enk);                       // Encke Gap
   a *= smoothstep(0.0, 0.04, t);                         // inner edge falloff
-  a *= 1.0 - smoothstep(0.92, 1.0, t);                   // outer edge falloff
+  a *= 1.0 - smoothstep(${SATURN_RING_OUTER_FADE_START.toFixed(3)}, 1.0, t);                   // outer edge falloff
   return clamp(a, 0.0, 1.0);
 }
 `;

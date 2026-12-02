@@ -127,50 +127,54 @@ const withoutBodyScale = (glsl: string): string => resolveDefine(glsl, 'BODY_SCA
  * ground's weight became groundTexelWeight, which a camera roll leaves alone:
  * the function's definition and the fetch choosing it off the deck, the deck's
  * own smoothTexelWeight unchanged. Nothing else moved either time. The vertex
- * text, the night shell's and the LUT shell's did not move. */
-const DEV_FRAGMENT_HASH = '63c0f1e720e45a5be5df36d913812e0d9e6d907d0d3ae1f0077ee3e49eab772e';
-const PROD_FRAGMENT_HASH = '750bef7fb9f3490bfcde7a3c519496901e3b92b74b22cd12de95b0272d612c54';
+ * text, the night shell's and the LUT shell's did not move. Every surface
+ * fragment pin was re-recorded once more when Saturn's cast ring shadow
+ * (ringShadowOpacity) took its band positions from the NSSDC radii: every
+ * surface text declares that function, so every pin moved, its numbers the
+ * only change. */
+const DEV_FRAGMENT_HASH = '351aa27aa4838e6dcf3340ca747f19a9451f2c6fa29f48be84b52d43bdf38933';
+const PROD_FRAGMENT_HASH = 'cf15ff4627ba07320d84e54d7ce30f09ce97e0b1889bdec7ce7dce5a4a1e3bb0';
 /** The same two texts with the body scale's define OFF (world/surfaceShading
  *  BODY_SCALE), resolved as the preprocessor resolves it: the hashes the
  *  shipped texts carried before the flattened globes, unchanged. Every pin
  *  below is of a text with this define resolved off as well. */
-const BODY_SCALE_OFF_DEV_FRAGMENT_HASH = '94ae5353dd8d949cfa9f4490c39a5928a2cd2a4952c86f5e29b31dfb62a56690';
-const BODY_SCALE_OFF_PROD_FRAGMENT_HASH = '4e34243904c7e65ac9b3875f1a2b8af3a59e60db8adc6aa605168bcb8ebb03a5';
+const BODY_SCALE_OFF_DEV_FRAGMENT_HASH = '999b75cd814de7ea376b24556104542ab535135d59f4b9b8b696473808c6a42f';
+const BODY_SCALE_OFF_PROD_FRAGMENT_HASH = '571d4de8483a25ba63566aace0ac8e2b9af6e52d427c0e91160b0ea7c69ba11f';
 /** The same two texts with the haze cache's define OFF (`?hazecache=0`,
  *  app/hazeCache.ts), resolved as the preprocessor resolves it: the hashes the
  *  shipped texts carried before the cache existed, unchanged. Every pin below
  *  is of a text with this define resolved off as well. */
-const HAZE_OFF_DEV_FRAGMENT_HASH = '8b2f0894b2d44b586ec3e4e128409d129e598afe973180b1ca7f642404065be1';
-const HAZE_OFF_PROD_FRAGMENT_HASH = '37cc52340b5451b359ced2305b2fd8e06f01929f210ed4450abfc73475825079';
+const HAZE_OFF_DEV_FRAGMENT_HASH = '29e4ed0e6a9969f42389fad5ae88caa1305480b92e7c2e0f0b9cec1907c63b73';
+const HAZE_OFF_PROD_FRAGMENT_HASH = '8c75d073c6edbe42fc0400f223310122e402c062e6fbbd24bde9dc3b6c8f03be';
 /** The same two texts with the lobe along the wind's define OFF
  *  (`?seaaxis=0`, world/surfaceShading SEA_AXIS), resolved as the
  *  preprocessor resolves it: the hashes the shipped texts carried before the
  *  lobe had an axis, unchanged. Every pin below is of a text with the define
  *  resolved off as well, so each holds the text it held before. */
-const SEA_AXIS_OFF_DEV_FRAGMENT_HASH = '5bf3f50b9a546a09d8fca40a95529c4262c6bb67206308882b654f23008a1c84';
-const SEA_AXIS_OFF_PROD_FRAGMENT_HASH = '793c79a431e5d524085fb0839ec8daf659b83852b75677de4c098c2d5b0e86e3';
+const SEA_AXIS_OFF_DEV_FRAGMENT_HASH = '1f7621857aa3d09b0032546b5ca29229e52daeb5bccd2a3ee5e058a04abd5b2b';
+const SEA_AXIS_OFF_PROD_FRAGMENT_HASH = '8323afc1734bfca2d55b7fa928b3bc10572e299b4497864475ce3f6a14f6d170';
 const PROD_NIGHT_FRAGMENT_HASH = '0f73b60c2aab6988e89ed8a7f4f513d7c7f0bce8a780393574a1d5978c1fd389';
 /** The two texts with the cloud field's define OFF (world/cloudField),
  *  resolved as the preprocessor resolves it: each of the field's two chunks
  *  leaves the one blank line it opens with. */
-const FIELD_OFF_DEV_FRAGMENT_HASH = '9c95385cc52ec00441f29f838084666d25c2da929677fd5238586f7cd0d1cdd3';
-const FIELD_OFF_PROD_FRAGMENT_HASH = '5ac33bdf06f0f46c5eb55ff3059e06439f5f7e74ec1e421248eace22e977c3bc';
+const FIELD_OFF_DEV_FRAGMENT_HASH = '940b0e5f61fe6bffc8e3e08b26e05cb50dc09ec744dd7d82f494ebc3bb554b72';
+const FIELD_OFF_PROD_FRAGMENT_HASH = '1ffaf97c36c39aa4781dc6384f09ca601a10fe229c2f52077d1c9278d1143164';
 /** The production text from before the field reached a production build:
  *  the shipped text with the field's two chunks deleted, newlines and all, and
  *  the later single-Mie colour's and lobe along the wind's defines resolved
  *  off. */
-const PRE_FIELD_PROD_FRAGMENT_HASH = 'f778aa78b84ff39c870532fa0dc67cc2c6fa8e9e533a170014e564eb33a138f0';
+const PRE_FIELD_PROD_FRAGMENT_HASH = 'fa49160adf58dd6ff4b67681d822d831bdc6737627179758c2eaaca022b4e485';
 /** The same two texts with the cloud shadow's, the cloud light's and the
  *  cloud field's defines all OFF, resolved as the preprocessor resolves them:
  *  the texts from before the switches existed, but for the field's two blank
  *  lines. */
-const OFF_DEV_FRAGMENT_HASH = 'e52f95f6e814cd00f6d37f62e6b819b3971a986aa8bd5ccf72f2331e689a688d';
-const OFF_PROD_FRAGMENT_HASH = 'bbf408dea633d8139c8a53903e7b467b57a7bf92e168e3fdaf5057635fbc1df5';
+const OFF_DEV_FRAGMENT_HASH = '7239948c233821cd79844e4e6682fe0c321c5975881133a98f7a17988ea94987';
+const OFF_PROD_FRAGMENT_HASH = 'f5f8eda457ee499b5aa286a671de7c14451358d233d9bbea6422db5c41c95194';
 /** The injected surface text and the LUT shell's with the single-Mie colour's
  *  define OFF (`?mieexact=0`), resolved as the preprocessor resolves it: the
  *  hashes these texts carried before the colour table existed, unchanged. */
-const MIE_OFF_DEV_FRAGMENT_HASH = '5472d4c11443de0ec51910e9bc8e446fab5bd3abe7f6cdcf063b355452caf596';
-const MIE_OFF_PROD_FRAGMENT_HASH = '053842e0b2e802e8d977a46a107e7226f09714f29350c1f6d9ed4212ef20793c';
+const MIE_OFF_DEV_FRAGMENT_HASH = 'adb44868cf052ff62c0d307fd4509e93131d5dff31af162d3954097132b2031e';
+const MIE_OFF_PROD_FRAGMENT_HASH = 'ca449c2b6c839f9ec1c8b47686517543475df225c74ba5dd5d20e9b2af331a63';
 const MIE_OFF_SHELL_FRAGMENT_HASH = 'e613114e0023b6b45b235dd92c7039cc5ea90113839778b234f4e249acc89b01';
 /** A skeleton that also carries the colour map's and the roughness map's
  *  chunks, so the sea's remap (WATER_GLOSS_GLSL, spliced at
@@ -181,14 +185,14 @@ const SEA_SKELETON = '#include <common>\nvoid main() {\n#include <map_fragment>\
 /** The text through SEA_SKELETON with the whitecaps' define OFF, resolved as
  *  the preprocessor resolves it: the hashes the same skeleton gave at
  *  2eac15ab, before the whitecaps existed, unchanged. */
-const WHITECAPS_OFF_SEA_DEV_FRAGMENT_HASH = '86df5b0badbcf90b6d31af5686c26b6ad3ca15ab11e17904eb18b2fb92f039be';
-const WHITECAPS_OFF_SEA_PROD_FRAGMENT_HASH = 'b80a0f2210136a97b2ed52f351be3c0400ce8a34b6cf39a3cc81adcc5dbe5167';
+const WHITECAPS_OFF_SEA_DEV_FRAGMENT_HASH = '267c2b3ba585cbf8c9e7f699c44ea9bccb819584984a328ac96baa68b7d82e8f';
+const WHITECAPS_OFF_SEA_PROD_FRAGMENT_HASH = '699a83a2dfb547c3a915319e69ec4597e73ee25ba3ef06e43b2ed89a66f2911f';
 /** The same text with the whitecaps OFF and the lobe along the wind ON: the
  *  base plus the SEA_AXIS read of the wind's axis beside its speed, taken
  *  when the two merged (2026-10-09), so a later edit to the sea chunk is seen
  *  on the default build and not only on the base's. */
-const WHITECAPS_OFF_SEA_AXIS_ON_DEV_FRAGMENT_HASH = '7cb3930a6454d5175d02ed193df2dbdcb6f76d41d4461246fb0cb2b6de4189ad';
-const WHITECAPS_OFF_SEA_AXIS_ON_PROD_FRAGMENT_HASH = '8df642adbbc684e6f336c01e6b19d0cc461d64f93eb7e6e29bce8a361680198f';
+const WHITECAPS_OFF_SEA_AXIS_ON_DEV_FRAGMENT_HASH = '9848b41b735105b3d500cbf3037809590940178e66566e2883834f37b2d7d9b8';
+const WHITECAPS_OFF_SEA_AXIS_ON_PROD_FRAGMENT_HASH = '148eb6f2270d1fcc3001e4cc904c961cc6924897407dab2f0c6f97fda1996091';
 describe('the injected surface shader', () => {
   it('is one text for every body and both tiers', () => {
     // Earth with air, the Moon without, Mars with its own, and the cloud deck.

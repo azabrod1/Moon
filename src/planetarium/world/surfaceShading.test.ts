@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { paintRing, STRIP_WIDTH } from '../planets/rings';
+import { paintRing, SATURN_RING_BANDS, STRIP_WIDTH } from '../planets/rings';
 import {
   augmentSurfaceMaterial, OCEAN_ROUGHNESS, ROUGHNESS_MAP_LAND, ROUGHNESS_MAP_WATER,
   SEA_PAINT_COLOUR, SEA_WATER_COLOUR, parseSeaColourParam, seaColourOn, seaColourUniforms, setSeaColourEnabled,
@@ -155,10 +155,11 @@ describe('augmentSurfaceMaterial', () => {
 
 // Saturn's cast ring shadow is traced through ringShadowOpacity(), a smooth
 // analytic stand-in for the strip that planets/rings.ts actually paints. The
-// two are written independently — a shared table would change the shader's
-// shape — so the shadow only lines up with the ring that casts it while their
-// band layouts agree. These measure the painted strip and check the shader's
-// declared landmarks against it.
+// shader's shapes are its own; its landmarks are interpolated from the
+// painter's band table, so the shadow lines up with the ring that casts it
+// only while that interpolation lands inside what the painter paints. These
+// measure the painted strip and check the shader's declared landmarks
+// against it.
 describe('ringShadowOpacity vs the painted Saturn strip', () => {
   /** Painted opacity at radial fraction t, taking the strongest of a few
    *  neighbouring texels so the painter's 4 % fine-structure speckle (which
@@ -189,8 +190,8 @@ describe('ringShadowOpacity vs the painted Saturn strip', () => {
     return Number(found![1]);
   };
 
-  const bRing = painted(0.4);
-  const aRing = painted(0.75);
+  const bRing = painted((SATURN_RING_BANDS.cOuter + SATURN_RING_BANDS.bOuter) / 2);
+  const aRing = painted((SATURN_RING_BANDS.aInner + SATURN_RING_BANDS.enckeInner) / 2);
 
   it('puts its Cassini and Encke gaps inside the painted ones', () => {
     const cassini = glslNumber(/float cas = \(t - ([\d.]+)\)/);
@@ -212,7 +213,7 @@ describe('ringShadowOpacity vs the painted Saturn strip', () => {
     const from = glslNumber(/mix\(1\.0, 0\.8, smoothstep\(([\d.]+),/);
     const to = glslNumber(/mix\(1\.0, 0\.8, smoothstep\([\d.]+, ([\d.]+),/);
     // The painter's A ring starts where the Cassini gap ends.
-    const step = gapAround(0.6, bRing * 0.25)[1];
+    const step = gapAround((SATURN_RING_BANDS.bOuter + SATURN_RING_BANDS.aInner) / 2, bRing * 0.25)[1];
     expect(step).toBeGreaterThanOrEqual(from);
     expect(step).toBeLessThanOrEqual(to);
     expect(aRing).toBeLessThan(bRing);
@@ -227,10 +228,15 @@ describe('ringShadowOpacity vs the painted Saturn strip', () => {
     expect(painted(0)).toBeLessThan(bRing * 0.02);
     expect(painted(innerEdge)).toBeGreaterThan(0);
 
+    // The A ring's real outer edge is sharp, so the fade is the strip's last
+    // few texels: the A ring holds its opacity up to two texels short of
+    // where the shader's fade starts, and is mostly gone by the last texel.
+    // (painted() reads the strongest of three texels, so it sees a fade this
+    // short one texel late.)
     const outerEdge = glslNumber(/1\.0 - smoothstep\(([\d.]+), 1\.0, t\)/);
-    expect(painted(outerEdge - 0.01)).toBeCloseTo(aRing, 5);
-    expect(painted((outerEdge + 1) / 2)).toBeLessThan(aRing * 0.75);
-    expect(painted(1)).toBeLessThan(aRing * 0.05);
+    expect(painted(outerEdge - 2 / STRIP_WIDTH)).toBeCloseTo(aRing, 5);
+    expect(painted((outerEdge + 1) / 2)).toBeLessThan(aRing);
+    expect(painted(1)).toBeLessThan(aRing * 0.25);
   });
 });
 

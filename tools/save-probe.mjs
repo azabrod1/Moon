@@ -22,8 +22,10 @@
 //   preferences
 //             the ☰ toggles live on keys of their own, never in the journey:
 //             flipping Show ship off and Orbit lines on writes two keys and
-//             the next save carries neither field; ☰ → New Journey keeps both
-//             toggles; a reload that lands on "Welcome back" → New Journey
+//             the next save carries neither field; ☰ → New Journey asks
+//             twice (landed, one press arms the row and keeps the landing and
+//             its save; the second resets the journey and closes ☰) and keeps
+//             both toggles; a reload that lands on "Welcome back" → New Journey
 //             keeps them too; and a journey written by an older build, with
 //             the toggles inside it, is read once and copied onto the keys.
 //
@@ -216,11 +218,37 @@ try {
     await sleep(300);
     const saved = await saveFromMenu(page);
     check(!('showShip' in saved) && !('showOrbitLines' in saved), 'preferences: the journey save carries no copy of the toggles', { fields: Object.keys(saved).filter((k) => /^show|Pref$|systemSlowdown/.test(k)) });
-    // ☰ → New Journey resets the journey and nothing else.
+    // ☰ → New Journey asks twice. Landed first, so the reset has a landing
+    // to throw away: one press arms the row and throws nothing away; the
+    // second resets the journey, closes ☰, and keeps the toggles.
+    await page.evaluate(() => window.__moon.land('Moon'));
+    await page.waitForFunction(() => window.__moon.probeLanded()?.landedOn, null, { timeout: 90_000 });
+    await sleep(3000);
+    await saveFromMenu(page);
+    const journey = (p) => p.evaluate((key) => {
+      const raw = localStorage.getItem(key);
+      const row = document.getElementById('planetarium-btn-new');
+      return {
+        saved: raw ? JSON.parse(raw) : null,
+        landed: window.__moon.probeLanded()?.landedOn?.name ?? null,
+        menu: document.getElementById('planetarium-menu-panel').classList.contains('visible'),
+        row: row.textContent, armed: row.classList.contains('armed'),
+      };
+    }, SAVE_KEY);
     await page.click('#planetarium-btn-menu');
     await sleep(300);
     await page.click('#planetarium-btn-new');
     await sleep(800);
+    const once = await journey(page);
+    check(once.menu && once.armed && once.row === 'Tap again to start over', 'preferences: one press on ☰ → New Journey arms the row and leaves ☰ up', { menu: once.menu, armed: once.armed, row: once.row });
+    check(once.landed === 'Moon' && once.saved?.landedOn?.name === 'Moon', 'preferences: and throws nothing away (the landing and its save stand)', { landed: once.landed, savedLanding: once.saved?.landedOn ?? null });
+    await page.click('#planetarium-btn-new');
+    await sleep(800);
+    const twice = await journey(page);
+    const fresh0 = { x: 0.28, y: 0.015, z: 0.04 };
+    check(!twice.menu && twice.landed === null && (twice.saved === null || (!twice.saved.landedOn && auApart(twice.saved.positionAU, fresh0) < 0.01)),
+      'preferences: the second press starts a new journey and closes ☰', { menu: twice.menu, landed: twice.landed, saved: twice.saved && { landedOn: twice.saved.landedOn ?? null, positionAU: twice.saved.positionAU } });
+    check(!twice.armed && twice.row === 'New Journey', 'preferences: and the row reads New Journey again', { row: twice.row });
     const afterNew = await labels(page);
     const keysAfterNew = await keys(page);
     check(afterNew.ship === 'Off' && afterNew.orbits === 'On', 'preferences: ☰ → New Journey keeps the toggles', afterNew);

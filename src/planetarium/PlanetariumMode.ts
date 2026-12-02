@@ -632,6 +632,9 @@ import { setSegmentOffered, setSegmentValue, wireSegmented } from './ui/Segmente
 /** How long a context-restore re-warm may keep the late-link check muted. */
 const REWARM_MUTE_MAX_MS = 15_000;
 
+/** How long ☰ New Journey waits for its second press before it disarms. */
+const NEW_JOURNEY_ARM_MS = 3000;
+
 /** The fastest clock, in simulated seconds a second, under which the view
  *  counts as still for comparing two GPU clock readings seconds apart: at a
  *  minute a second Earth turns a quarter of a degree a second. */
@@ -2659,6 +2662,9 @@ export class PlanetariumMode {
   private deferredResumePromptState: PlanetariumState | null = null;
   private resumeShipAfterMenu = false;
   private resumeTimeAfterMenu = false;
+  /** The disarm timer of an armed ☰ New Journey row; null while it is not
+   *  armed (armNewJourney). */
+  private newJourneyArmTimer: ReturnType<typeof setTimeout> | null = null;
   private resumeShipAfterHelp = false;
   private resumeTimeAfterHelp = false;
   /** Live guided-tutorial state; null when idle. The generation token is the
@@ -2738,12 +2744,25 @@ export class PlanetariumMode {
 
   private closeMenuPanel() {
     if (!this.menuPanel.isOpen()) return;
+    this.armNewJourney(false);
     this.menuPanel.hide();
     if (this.resumeShipAfterMenu) this.player.moving = true;
     if (this.resumeTimeAfterMenu) this.timeState.paused = false;
     this.updateTimeUI();
     this.resumeShipAfterMenu = false;
     this.resumeTimeAfterMenu = false;
+  }
+
+  /** Arm or disarm ☰ New Journey's row. Armed, it reads as the question and
+   *  takes the next press as the answer for NEW_JOURNEY_ARM_MS, then quietly
+   *  goes back to its name. */
+  private armNewJourney(armed: boolean) {
+    if (this.newJourneyArmTimer !== null) clearTimeout(this.newJourneyArmTimer);
+    this.newJourneyArmTimer = armed ? setTimeout(() => this.armNewJourney(false), NEW_JOURNEY_ARM_MS) : null;
+    const row = document.getElementById('planetarium-btn-new');
+    if (!row) return;
+    row.classList.toggle('armed', armed);
+    row.textContent = armed ? 'Tap again to start over' : 'New Journey';
   }
 
   /** Help or the first-run welcome: the entry surfaces, for every predicate
@@ -13336,14 +13355,27 @@ export class PlanetariumMode {
       // a false "saved" costs the user their journey.
       void this.store.saveState(this.getState()).then((saved) => {
         this.notification.show(
-          saved ? 'Game saved!' : "Couldn't save — storage is blocked or full",
+          saved ? 'Journey saved' : "Couldn't save — storage is blocked or full",
           { force: true },
         );
       });
     });
 
-    // New Journey button
+    // New Journey asks twice: the row sits right under Save, and the reset
+    // throws away what no undo could bring back (a tutorial or a mission it
+    // stops with it). The first press arms the row; the second, while armed,
+    // resets. Any other row pressed in ☰ disarms it, as does ☰ closing.
+    document.getElementById('planetarium-menu-panel')?.addEventListener('click', (e) => {
+      if (!(e.target as Element | null)?.closest('#planetarium-btn-new')) this.armNewJourney(false);
+    });
     document.getElementById('planetarium-btn-new')?.addEventListener('click', () => {
+      if (this.newJourneyArmTimer === null) {
+        this.armNewJourney(true);
+        return;
+      }
+      // ☰ closes before the reset: on its way out it hands back the clock and
+      // the ship it paused, which belong to the journey being thrown away.
+      this.closeMenuPanel();
       // The reset throws the journey away — a live tutorial with it (no restore:
       // the world resets underneath), and the excursion return pose too.
       this.stopTutorial({ restore: false, sync: true });
@@ -13659,7 +13691,7 @@ export class PlanetariumMode {
     // is kept up to date while it is closed — a level from the URL or the DEV
     // bridge is read on the next open.
     this.menuPanel.wire({
-      onShow: () => { this.syncGraphicsPage(); this.syncDisplayPage(); },
+      onShow: () => { this.armNewJourney(false); this.syncGraphicsPage(); this.syncDisplayPage(); },
       onPageOpen: () => { this.syncGraphicsPage(); this.syncDisplayPage(); },
     });
 

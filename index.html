@@ -1009,6 +1009,8 @@
       transition: background 0.12s;
     }
     .menu-action:hover { background: rgba(255, 255, 255, 0.06); }
+    /* New Journey waiting for its second press: the row is the question. */
+    .menu-action.armed, .menu-action.armed:hover { background: var(--accent-dim); color: var(--t1); }
     /* A finger needs a bigger target than a pointer does. The rows grow, the
        type does not — the panel is already the tallest thing on a small phone,
        and it scrolls. */

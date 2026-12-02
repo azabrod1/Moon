@@ -5,6 +5,7 @@
  * unblock.
  */
 import type { PlanetariumState } from '../PlanetariumStore';
+import { bodyDisplayName } from '../surfaceView';
 
 export class PlanetariumResumePrompt {
   private cancelPending: (() => void) | null = null;
@@ -23,7 +24,8 @@ export class PlanetariumResumePrompt {
         const dist = Math.sqrt(
           saved.positionAU.x ** 2 + saved.positionAU.y ** 2 + saved.positionAU.z ** 2,
         );
-        info.textContent = `${dist.toFixed(2)} AU from Sun, ${saved.visitedPlanets.length} planets visited`;
+        const visited = saved.visitedPlanets.length;
+        info.textContent = `${dist.toFixed(2)} AU from ${bodyDisplayName('Sun')}, ${visited} ${visited === 1 ? 'planet' : 'planets'} visited`;
       }
 
       uiOverlay?.classList.add('resume-active');

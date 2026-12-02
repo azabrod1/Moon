@@ -131,9 +131,9 @@ export class CloudFieldSession {
     this.residency = new CloudFieldResidency<CloudPage>({
       layers: pool.layerCount,
       wantTexelPx,
-      load: (page, signal) => {
+      load: (page, signal, opts) => {
         this.loadsStarted += 1;
-        return pool.load(page, signal).then((decoded) => {
+        return pool.load(page, signal, opts).then((decoded) => {
           this.loadsDecoded += 1;
           return decoded;
         });

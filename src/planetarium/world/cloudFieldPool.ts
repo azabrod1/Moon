@@ -32,7 +32,9 @@
  * the worker too. The pages are the two sets gen-tiles cuts from the cloud
  * master, `earth-clouds.v2/32k-a` (opacity) and `32k-p` (premultiplied
  * brightness), addressed like every sector tile (world/texturePolicy
- * `resolveTileUrl`) at the hashes the generated table names.
+ * `resolveTileUrl`) at the hashes the generated table names. A load the
+ * residency retries after a failure fetches both files past the HTTP cache,
+ * which may be holding the host's refusal.
  *
  * THE UPLOAD writes a page in two steps — level 0, the 8 MiB one, then levels
  * 1 to 11 together — through `renderer.copyTextureToTexture(levelTex, pool,
@@ -91,9 +93,12 @@ function pageUrl(col: number, row: number, plane: 'opacity' | 'brightness'): str
   return resolveTileUrl(key, tier, sectorSetHash(key, tier), col, row);
 }
 
-/** One file's bytes, under the load's signal. */
-async function fetchPlane(url: string, signal: AbortSignal): Promise<Blob> {
-  const res = await fetch(url, { signal });
+/** One file's bytes, under the load's signal. `reload` fetches past the
+ *  browser's HTTP cache: a page retried after a failure asks for it, since a
+ *  host's refusal can carry a max-age (jsDelivr's 403 says 60 s) that
+ *  Chromium would otherwise answer the retry with. */
+async function fetchPlane(url: string, signal: AbortSignal, reload: boolean): Promise<Blob> {
+  const res = await fetch(url, reload ? { signal, cache: 'reload' } : { signal });
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
   return res.blob();
 }
@@ -205,9 +210,11 @@ export class CloudFieldPool {
    * Fetch and decode one page (`row * 16 + col`, row 0 the northernmost).
    * Rejects on a failed fetch or decode, and at once with an AbortError when
    * `signal` aborts, cancelling whatever is still in flight: the other file's
-   * fetch when one fails, the worker's decode once both are in.
+   * fetch when one fails, the worker's decode once both are in. `reload`
+   * fetches both files past the HTTP cache (`fetchPlane`).
    */
-  async load(page: number, signal: AbortSignal): Promise<CloudPage> {
+  async load(page: number, signal: AbortSignal, opts?: { reload?: boolean }): Promise<CloudPage> {
+    const reload = opts?.reload === true;
     const col = page % CLOUD_FIELD_GRID[0];
     const row = (page - col) / CLOUD_FIELD_GRID[0];
     // Both files under one controller, so a failure of either stops the other.
@@ -219,8 +226,8 @@ export class CloudFieldPool {
     let p: Blob;
     try {
       [a, p] = await Promise.all([
-        fetchPlane(pageUrl(col, row, 'opacity'), files.signal),
-        fetchPlane(pageUrl(col, row, 'brightness'), files.signal),
+        fetchPlane(pageUrl(col, row, 'opacity'), files.signal, reload),
+        fetchPlane(pageUrl(col, row, 'brightness'), files.signal, reload),
       ]);
     } catch (err) {
       files.abort();

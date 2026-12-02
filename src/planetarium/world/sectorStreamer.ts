@@ -8,7 +8,10 @@
  * tile reads its own colour tile as its height) and draw as a sector mesh
  * overlaid on the globe. Everything else keeps drawing the globe's 4K map: a tile that is
  * still downloading changes nothing on screen, so there is never a hold, a
- * veil, or a half-loaded surface — the base map IS the fallback.
+ * veil, or a half-loaded surface — the base map IS the fallback. A tile that
+ * fails is asked for again after a cooldown that doubles per failure, and that
+ * retry fetches past the browser's HTTP cache, which may be holding the
+ * host's refusal (`startLoad`).
  *
  * The working set is bounded and stable: sectors are ranked by projected size
  * and centrality, and what bounds them is BYTES — a per-device budget, taken
@@ -334,12 +337,28 @@ let tileFetchFailureNoticed = false;
  *  the console. Say it once per session, naming the set and the URL, through
  *  debugWarn so it reaches the `?debug=1` overlay on a device as well as the
  *  console on a desktop. Prod says it too: a wrong tile origin only exists in
- *  a build, so dev-only would print it exactly where it cannot happen. */
+ *  a build, so dev-only would print it exactly where it cannot happen. The
+ *  line must not read as final: the slot keeps retrying on its cooldown, and
+ *  a host that refuses now and then (jsDelivr's 403s) usually serves the tile
+ *  at the next attempt. */
 function noteTileFetchFailure(set: string, url: string, err: unknown): void {
   if (tileFetchFailureNoticed) return;
   tileFetchFailureNoticed = true;
-  const reason = err instanceof Error ? err.message : String(err);
-  debugWarn(`Sector tile set ${set} did not load, surfaces stay on the base map: ${url} (${reason})`);
+  debugWarn(`A tile of sector set ${set} did not load (${tileFailureReason(err, url)});`
+    + ` that ground stays on the base map until a retry lands: ${url}`);
+}
+
+/** Why a tile did not load, in words. A transport failure is an Error whose
+ *  message carries the HTTP status ("HTTP 403 for <url>"; the URL is already
+ *  on the line, so it is not repeated). The image-element path reports a bare
+ *  DOM event, which String() prints as "[object Event]" and which carries no
+ *  status at all; it is told apart by its `type`, not by `instanceof Event`,
+ *  which a realm without the DOM would not have. */
+function tileFailureReason(err: unknown, url: string): string {
+  if (err instanceof Error) return err.message.replace(` for ${url}`, '') || err.name;
+  const type = err !== null && typeof err === 'object' ? (err as { type?: unknown }).type : undefined;
+  if (typeof type === 'string') return `the image reported "${type}", with no HTTP status`;
+  return String(err);
 }
 
 /** Test seam: forget that the tile-failure notice was already printed. */
@@ -2275,6 +2294,11 @@ export class SectorStreamer {
     const fail = () => {
       if (stillWanted()) this.failLoad(slot);
     };
+    // A slot that has failed since it last landed fetches past the HTTP cache:
+    // a host's refusal can carry a max-age (jsDelivr's 403 says 60 s), and
+    // Chromium would answer every retry inside it from the cache, so the
+    // first three cooldowns would each fail without asking the host.
+    const pastCache = slot.failStreak > 0;
 
     for (const m of toFetch) {
       const load = m.kind === 'color' ? this.loadTile : this.load;
@@ -2312,6 +2336,7 @@ export class SectorStreamer {
         },
         stillWanted,
         loading.abort.signal,
+        { reload: pastCache },
       );
     }
   }
@@ -2319,7 +2344,8 @@ export class SectorStreamer {
   /** The load in flight is over — an error, a warm that could not complete,
    *  the attempt timeout. A fresh admission goes back to idle; a resident
    *  whose reload failed keeps drawing its old set. Either retries after a
-   *  cooldown that doubles per consecutive failure. */
+   *  cooldown that doubles per consecutive failure, and the streak this
+   *  raises is what sends that retry past the HTTP cache (`startLoad`). */
   private failLoad(slot: SectorSlot): void {
     // The attempt is over BEFORE its textures are disposed: the warm pump's
     // dispose hook reports 'disposed' synchronously from inside

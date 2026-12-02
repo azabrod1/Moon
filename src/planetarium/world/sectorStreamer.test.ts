@@ -68,10 +68,10 @@ import { planLadderPressure, RELEASE_PRESSURE_DWELL_MS, tilesShortCovered } from
 /** A scripted loader: records every URL, and lets a test resolve or fail
  *  each one later (or synchronously with `auto`). */
 class FakeLoader {
-  requests: Array<{ url: string; onLoad: (t: THREE.Texture) => void; onError: (e: unknown) => void; stillWanted?: () => boolean; signal?: AbortSignal }> = [];
+  requests: Array<{ url: string; onLoad: (t: THREE.Texture) => void; onError: (e: unknown) => void; stillWanted?: () => boolean; signal?: AbortSignal; opts?: { reload?: boolean } }> = [];
   auto = false;
-  load = (url: string, onLoad: (t: THREE.Texture) => void, onError: (e: unknown) => void, stillWanted?: () => boolean, signal?: AbortSignal) => {
-    this.requests.push({ url, onLoad, onError, stillWanted, signal });
+  load = (url: string, onLoad: (t: THREE.Texture) => void, onError: (e: unknown) => void, stillWanted?: () => boolean, signal?: AbortSignal, opts?: { reload?: boolean }) => {
+    this.requests.push({ url, onLoad, onError, stillWanted, signal, opts });
     if (this.auto) onLoad(new THREE.Texture());
   };
   resolveAll(): number {
@@ -526,6 +526,37 @@ describe('SectorStreamer', () => {
     expect(loader.requests.length).toBe(0); // second cooldown is twice as long
   });
 
+  it('fetches a retry after a failure past the HTTP cache, and plainly again once a load lands', () => {
+    // A host may send its refusal with a max-age (jsDelivr's 403 says 60 s);
+    // a plain retry inside it is answered from Chromium's cache, never asked.
+    const reloads = () => loader.requests.map((r) => r.opts?.reload === true);
+    streamer.update('Earth', cameraOver(2, 1), measureOf({ '2_1': 2 }), 0);
+    expect(reloads()).toEqual([false, false, false]); // the colour tile and its two crops
+    loader.failAll();
+    streamer.update('Earth', cameraOver(2, 1), measureOf({ '2_1': 2 }), SECTOR_RETRY_MS + 1);
+    expect(reloads()).toEqual([true, true, true]);
+    // Still failing: still past the cache.
+    loader.failAll();
+    streamer.update('Earth', cameraOver(2, 1), measureOf({ '2_1': 2 }), SECTOR_RETRY_MS * 3 + 2);
+    expect(reloads()).toEqual([true, true, true]);
+    loader.resolveAll();
+    expect(streamer.stats().bodies.Earth.resident).toEqual(['2_1']);
+    // A neighbour that never failed asks plainly, beside the one that did.
+    streamer.update('Earth', cameraOver(3, 1), measureOf({ '2_1': 2, '3_1': 2 }), SECTOR_RETRY_MS * 3 + 18);
+    expect(loader.requests.map((r) => r.url)).toEqual([
+      expect.stringMatching(/\/3_1\.webp$/), expect.stringMatching(/\/3_1\.webp$/), expect.stringMatching(/\/3_1\.webp$/),
+    ]);
+    expect(reloads()).toEqual([false, false, false]);
+    loader.resolveAll();
+    // The landed slot's streak is over: released and wanted again, it asks plainly.
+    const far = SECTOR_RETRY_MS * 3 + SECTOR_EVICT_DWELL_MS * 4;
+    streamer.update('Earth', cameraOver(2, 1), measureOf({ '2_1': 0.1, '3_1': 0.1 }), far);
+    expect(streamer.stats().resident).toBe(0);
+    streamer.update('Earth', cameraOver(2, 1), measureOf({ '2_1': 2 }), far + 16);
+    expect(loader.requests.map((r) => r.url)[0]).toMatch(/\/2_1\.webp$/);
+    expect(reloads()).toEqual([false, false, false]);
+  });
+
   it('a failed upload counts as a failure (the texture is never drawn cold)', () => {
     warm.auto = 'failed';
     streamer.update('Earth', cameraOver(2, 1), measureOf({ '2_1': 2 }), 0);
@@ -648,11 +679,37 @@ describe('SectorStreamer', () => {
       expect(line.startsWith('[WARN] ')).toBe(true);
       expect(line).toMatch(/tiles\/earth-day\.v2\/16k\.[0-9a-f]{8}\/2_1\.webp/);
       expect(line).toContain('earth-day.v2/16k');
+      // It must not read as final: the slot goes on retrying.
+      expect(line).toContain('until a retry lands');
       // One line is all a session gets: every later failure carries the same
       // information as the first.
       streamer.update('Earth', cameraOver(3, 1), measureOf({ '3_1': 2 }), 4 * SECTOR_RETRY_MS);
       loader.failAll();
       expect(warned).toHaveBeenCalledTimes(1);
+    } finally {
+      warned.mockRestore();
+    }
+  });
+
+  it('says why a tile did not load in words: the HTTP status, or what the image reported', () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      // A transport failure, as the bitmap loader words it.
+      resetTileFetchNoticeForTests();
+      streamer.update('Earth', cameraOver(2, 1), measureOf({ '2_1': 2 }), 0);
+      const first = loader.requests.splice(0)[0];
+      first.onError(new Error(`HTTP 403 for ${first.url}`));
+      let line = String(warned.mock.calls[0][0]);
+      expect(line).toContain('(HTTP 403)');
+      expect(line.split(first.url).length - 1).toBe(1); // the URL once, not twice
+      // The image-element path hands over a bare DOM event, which String()
+      // prints as "[object Event]".
+      resetTileFetchNoticeForTests();
+      streamer.update('Earth', cameraOver(3, 1), measureOf({ '3_1': 2 }), 16);
+      loader.requests.splice(0)[0].onError(new Event('error'));
+      line = String(warned.mock.calls[1][0]);
+      expect(line).not.toContain('[object');
+      expect(line).toContain('the image reported "error", with no HTTP status');
     } finally {
       warned.mockRestore();
     }

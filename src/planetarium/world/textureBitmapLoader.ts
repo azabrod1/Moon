@@ -35,7 +35,11 @@
  * abandoned only when the last of them drops it. The HTMLImageElement path is
  * fed from the same blob through an object URL rather than by asking for the
  * file again — a second request would be off the shared transfer and outside
- * the caller's fetch pool, and could not be aborted at all.
+ * the caller's fetch pool, and could not be aborted at all. A caller retrying
+ * after a failure may ask for a reload, a fetch past the HTTP cache (a host's
+ * refusal can carry a max-age, and Chromium would answer the retry with it):
+ * a reload has transfers of its own and never joins a plain one, and every
+ * call that does not ask is the plain fetch it always was.
  *
  * Failure taxonomy: transport errors (HTTP status, network, stream) surface
  * to the caller's onError, so retry ladders and tier cooldowns behave exactly
@@ -75,6 +79,13 @@ export type TextureLoad = (
    *  transfer here rather than letting it complete for nobody. The image
    *  path cannot abort; it only declines the decode. */
   signal?: AbortSignal,
+  /** `reload`: fetch past the browser's HTTP cache. A retry after a failed
+   *  attempt asks for it, because a host may send its refusal with a
+   *  max-age (jsDelivr answers a 403 with `max-age=60`) and Chromium then
+   *  answers every plain retry inside that minute from its cache, never
+   *  asking the host again. Omitted, the fetch is the plain one it always
+   *  was. The image path (no `createImageBitmap`) cannot carry it. */
+  opts?: { reload?: boolean },
 ) => void;
 
 /** Thrown for transport failures — the cases where re-fetching through
@@ -643,24 +654,37 @@ interface SharedFetch {
  */
 const sharedFetches = new Map<string, SharedFetch>();
 
-function fetchSharedBlob(url: string, signal?: AbortSignal): Promise<Blob> {
-  let entry = sharedFetches.get(url);
+/**
+ * Transfers asked to go past the HTTP cache, by URL: kept apart from the
+ * plain ones so a reload never joins a plain transfer already in the air for
+ * the same file. That transfer may be the one the cache is answering with a
+ * refusal it was told to keep, which is exactly what the reload is for.
+ * Reloads still share among themselves, on the same last-waiter rule. A
+ * reload never drinks the boot warm either: that is a plain fetch too.
+ */
+const sharedReloads = new Map<string, SharedFetch>();
+
+function fetchSharedBlob(url: string, signal?: AbortSignal, reload = false): Promise<Blob> {
+  const transfers = reload ? sharedReloads : sharedFetches;
+  let entry = transfers.get(url);
   if (!entry) {
     const created: SharedFetch = { bytes: null as unknown as Promise<Blob>, abort: new AbortController(), waiters: 0, settled: false };
     created.bytes = (async () => {
       try {
-        const response = await (takeBootWarmResponse(url) ?? fetch(url, { signal: created.abort.signal }));
+        const response = await (reload
+          ? fetch(url, { signal: created.abort.signal, cache: 'reload' })
+          : takeBootWarmResponse(url) ?? fetch(url, { signal: created.abort.signal }));
         if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
         return await response.blob();
       } finally {
         created.settled = true;
-        if (sharedFetches.get(url) === created) sharedFetches.delete(url);
+        if (transfers.get(url) === created) transfers.delete(url);
       }
     })();
     // Every waiter attaches its own handlers below; this keeps a failure from
     // being reported as unhandled in the turn before they do.
     created.bytes.catch(() => {});
-    sharedFetches.set(url, created);
+    transfers.set(url, created);
     entry = created;
   }
   const held = entry;
@@ -671,7 +695,7 @@ function fetchSharedBlob(url: string, signal?: AbortSignal): Promise<Blob> {
     dropped = true;
     held.waiters -= 1;
     if (held.waiters === 0 && !held.settled) {
-      if (sharedFetches.get(url) === held) sharedFetches.delete(url);
+      if (transfers.get(url) === held) transfers.delete(url);
       held.abort.abort();
     }
   };
@@ -784,10 +808,11 @@ function decodeImageTexture(
 export function makeStreamedLoader(
   decode: (blob: Blob, url: string, stillWanted?: () => boolean, signal?: AbortSignal) => Promise<THREE.Texture>,
 ): TextureLoad {
-  return (url, onLoad, onError, stillWanted, signal) => {
+  return (url, onLoad, onError, stillWanted, signal, opts) => {
     // No API means no probe to wait for: fall back synchronously, preserving
     // the bare-loader timing (three's own loader also dispatches sync). This is
     // also the path the DOM-free tests drive their injected loaders through.
+    // An image element has no cache mode, so a reload is not carried here.
     if (typeof createImageBitmap !== 'function') {
       discardBootWarmResponse(url);
       textureLoader.load(url, onLoad, undefined, onError);
@@ -804,7 +829,7 @@ export function makeStreamedLoader(
       // One transfer feeds whichever decoder runs below.
       let blob: Blob;
       try {
-        blob = await fetchSharedBlob(url, signal);
+        blob = await fetchSharedBlob(url, signal, opts?.reload === true);
       } catch (err) {
         onError(new TextureTransportError(err instanceof Error ? err.message : String(err)));
         return;

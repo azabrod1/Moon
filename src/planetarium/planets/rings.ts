@@ -11,6 +11,7 @@
  */
 import * as THREE from 'three';
 import { applyTextureDefaults } from '../world/texturePolicy';
+import { applyOrbitLineStencilStamp } from '../world/orbitLineStencil';
 
 export type RingStyle = 'saturn' | 'uranus' | 'jupiter' | 'neptune';
 
@@ -290,6 +291,44 @@ function augmentRingMaterial(
   };
   mat.needsUpdate = true;
   return fx;
+}
+
+/** The strip opacity above which Saturn's ring stamps out the stars: halfway
+ *  from the A ring's to the B ring's, so the dense B ring hides what is
+ *  behind it while the A ring, the C ring and the gaps let stars through. */
+export const SATURN_STAR_STAMP_ALPHA = (SATURN_BAND_ALPHA.a + SATURN_BAND_ALPHA.b) / 2;
+
+/**
+ * An invisible copy of a ring that stamps the orbit-line stencil value where
+ * the ring is dense (world/orbitLineStencil.ts), so the starfield and the
+ * asteroid belt, which skip that value, never draw over it. Saturn's alone:
+ * the other systems are faint dust a star should shine through.
+ *
+ * It writes no colour and no depth, and is opaque so it draws in three's
+ * opaque pass, ahead of every transparent object; the ring itself is
+ * transparent and draws among them, which is why stars used to land on top
+ * of it. It reads the ring's own strip through an alpha test, and hangs under
+ * the ring mesh so it shares the ring's frame and visibility. Null for a
+ * style with nothing dense enough to hide a star.
+ */
+export function createRingStarStamp(
+  geometry: THREE.BufferGeometry,
+  map: THREE.Texture | null,
+  style: RingStyle,
+): THREE.Mesh | null {
+  if (style !== 'saturn' || !map) return null;
+  const material = new THREE.MeshBasicMaterial({
+    map,
+    alphaTest: SATURN_STAR_STAMP_ALPHA,
+    colorWrite: false,
+    depthWrite: false,
+    transparent: false,
+    side: THREE.DoubleSide,
+  });
+  applyOrbitLineStencilStamp(material);
+  const stamp = new THREE.Mesh(geometry, material);
+  stamp.name = 'RingStarStamp';
+  return stamp;
 }
 
 export function createPlanetRings(

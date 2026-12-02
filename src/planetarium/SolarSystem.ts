@@ -28,7 +28,7 @@ import {
 import { KM_PER_AU } from '../astronomy/constants';
 import { getStandishElements, type KeplerElements } from '../astronomy/standish';
 import { augmentPointsMaterialWithSunGlareMask } from './world/sunGlareMask';
-import { ORBIT_LINE_STENCIL_REF, applyOrbitLineStencilGate } from './world/orbitLineStencil';
+import { applyOrbitLineStencilGate, applyOrbitLineStencilStamp } from './world/orbitLineStencil';
 import {
   augmentFixedScreenLineForLens,
   createLensShaderUniforms,
@@ -332,9 +332,7 @@ export function createOrbitLineMaterial(
   // make depth-writing unreliable here anyway. Fragments hidden behind a
   // planet fail the depth test and stamp nothing, so décor still shows where
   // the line itself is occluded. Bodies (moon dots) deliberately don't test.
-  material.stencilWrite = true;
-  material.stencilRef = ORBIT_LINE_STENCIL_REF;
-  material.stencilZPass = THREE.ReplaceStencilOp;
+  applyOrbitLineStencilStamp(material);
   let fragment = material.fragmentShader;
   fragment = replaceExactlyOnce(
     fragment,

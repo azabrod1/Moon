@@ -1,8 +1,11 @@
 import { describe, it, expect } from 'vitest';
+import * as THREE from 'three';
 import { PLANETS } from './planetData';
 import {
-  ENCKE_GAP_WIDTH_KM, RING_CONFIGS, SATURN_RING_EDGES_KM, STRIP_WIDTH, paintRing, saturnRingT,
+  ENCKE_GAP_WIDTH_KM, RING_CONFIGS, SATURN_RING_EDGES_KM, SATURN_STAR_STAMP_ALPHA, STRIP_WIDTH,
+  createRingStarStamp, paintRing, saturnRingT, type RingStyle,
 } from './rings';
+import { ORBIT_LINE_STENCIL_REF, applyOrbitLineStencilGate } from '../world/orbitLineStencil';
 
 // The NSSDC Saturnian Rings Fact Sheet
 // (https://nssdc.gsfc.nasa.gov/planetary/factsheet/satringfact.html), copied
@@ -99,5 +102,62 @@ describe("Saturn's ring strip", () => {
     let step = texelOf(NSSDC.cInner + 1_000);
     while (Math.max(alpha(step), alpha(step + 1)) < level) step++;
     expect(Math.abs(kmOf(step) - NSSDC.cOuterBInner)).toBeLessThanOrEqual(TEXEL_KM);
+  });
+});
+
+describe("Saturn's ring star stamp", () => {
+  const geometry = new THREE.BufferGeometry();
+  const map = new THREE.Texture();
+  /** What the alpha test reads: the strip as the canvas stores it, in bytes. */
+  const stored = (x: number): number => Math.floor(Math.min(255, paintRing(x, 'saturn')[3])) / 255;
+
+  it("writes the orbit lines' own stencil value in the opaque pass, and nothing else", () => {
+    const stamp = createRingStarStamp(geometry, map, 'saturn');
+    expect(stamp).not.toBeNull();
+    const material = stamp!.material as THREE.MeshBasicMaterial;
+    expect(stamp!.geometry).toBe(geometry);
+    expect(material.map).toBe(map);
+    expect(material.alphaTest).toBe(SATURN_STAR_STAMP_ALPHA);
+    // Opaque, so three draws it before every transparent object (the ring and
+    // the starfield among them); invisible, and leaving depth to the bodies.
+    expect(material.transparent).toBe(false);
+    expect(material.colorWrite).toBe(false);
+    expect(material.depthWrite).toBe(false);
+    expect(material.side).toBe(THREE.DoubleSide);
+    expect(material.stencilWrite).toBe(true);
+    expect(material.stencilFunc).toBe(THREE.AlwaysStencilFunc);
+    expect(material.stencilRef).toBe(ORBIT_LINE_STENCIL_REF);
+    expect(material.stencilZPass).toBe(THREE.ReplaceStencilOp);
+    expect(material.stencilWriteMask).toBe(0xff);
+    // The value the starfield's and the belt's gate skips.
+    const gated = new THREE.ShaderMaterial();
+    applyOrbitLineStencilGate(gated);
+    expect(gated.stencilFunc).toBe(THREE.NotEqualStencilFunc);
+    expect(gated.stencilRef).toBe(material.stencilRef);
+  });
+
+  it('hides the stars behind the B ring and lets them through the A ring, the C ring and the gaps', () => {
+    const texels = (fromKm: number, toKm: number): number[] => {
+      const out: number[] = [];
+      for (let x = texelOf(fromKm) + 2; x <= texelOf(toKm) - 2; x++) out.push(stored(x));
+      return out;
+    };
+    const share = (values: number[], pass: (v: number) => boolean): number => values.filter(pass).length / values.length;
+    // The B ring stamps but for its fine-structure texels (about 4 %).
+    expect(share(texels(NSSDC.cOuterBInner, NSSDC.bOuter), (v) => v >= SATURN_STAR_STAMP_ALPHA)).toBeGreaterThan(0.9);
+    for (const [from, to] of [
+      [NSSDC.cInner, NSSDC.cOuterBInner], // C ring
+      [NSSDC.bOuter, NSSDC.aInner], // Cassini Division
+      [NSSDC.aInner, NSSDC.aOuter], // A ring and the Encke Gap
+    ]) {
+      expect(Math.max(...texels(from, to))).toBeLessThan(SATURN_STAR_STAMP_ALPHA);
+    }
+  });
+
+  it('is none for the faint systems, and none without a strip to read', () => {
+    for (const style of ['uranus', 'jupiter', 'neptune'] as RingStyle[]) {
+      expect(createRingStarStamp(geometry, map, style)).toBeNull();
+    }
+    expect(createRingStarStamp(geometry, null, 'saturn')).toBeNull();
   });
 });

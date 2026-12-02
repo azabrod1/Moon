@@ -11,6 +11,16 @@
  * near planes. Bodies (planets, moon dots, the ship) deliberately do not
  * test: something real passing in front of a chart line should cross it.
  *
+ * Saturn's dense ring stamps the same value (planets/rings.ts,
+ * createRingStarStamp). The ring is transparent with no depth write, and
+ * three draws transparent objects far to near, so the ring drew before the
+ * starfield and every star drew over it at full brightness. Its stamp is an
+ * invisible copy of the ring that writes the stencil only, in the opaque
+ * pass, so it lands before any transparent object, and only where the ring
+ * is denser than its A ring: stars still show through the A ring and the
+ * gaps. A belt dot nearer than the ring is skipped there too, as it is behind
+ * a line; the ring is a few pixels across from the belt.
+ *
  * Both planetarium render paths carry a stencil buffer for this: the
  * renderer itself (the no-float direct path) and the composer's render
  * target (main.ts).
@@ -30,4 +40,14 @@ export function applyOrbitLineStencilGate(material: THREE.Material): void {
   material.stencilWriteMask = 0x00;
   material.stencilFunc = THREE.NotEqualStencilFunc;
   material.stencilRef = ORBIT_LINE_STENCIL_REF;
+}
+
+/**
+ * Make a material stamp the orbit-line value wherever it draws and passes the
+ * depth test: the orbit-line cores' own operations, and Saturn's ring stamp.
+ */
+export function applyOrbitLineStencilStamp(material: THREE.Material): void {
+  material.stencilWrite = true;
+  material.stencilRef = ORBIT_LINE_STENCIL_REF;
+  material.stencilZPass = THREE.ReplaceStencilOp;
 }

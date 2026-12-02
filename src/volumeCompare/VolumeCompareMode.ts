@@ -30,6 +30,7 @@ import {
   defaultOrbitDistance,
   tallSceneDistance,
   SUB_UNITY_LOOM_RF,
+  SUB_UNITY_MAX_DISTANCE,
   type PourControl,
   type PourStatus,
 } from './CompareScene';
@@ -70,11 +71,18 @@ const DEFAULT_CONTAINER = 'Jupiter';
 const DEFAULT_FILLER = 'Earth';
 const FPS_WINDOW = 60;
 const PANEL_TICK_S = 0.1; // ~10 Hz odometer/status refresh
-const SUB_UNITY_MAX_DISTANCE = 30; // controls.maxDistance while a sub-unity pose is framed
 // While the end-card plaque (left) is up, pan the view so the filled vessel reads
 // in the right two-thirds (negative → vessel shifts right). Desktop only; applied
 // as a pan (target + camera together) so the distance-keyed resize is indifferent.
 const CARD_PAN_X = -0.55;
+// On a phone the vessel keeps this far below the Leave chip in the top-left corner.
+const LEAVE_CLEARANCE_PX = 8;
+// When the band leaves the vessel too little room, the camera backs off until the
+// vessel fits with this much spare height (it all falls below the vessel, whose
+// top rests under Leave) and, under the end card, this much spare width (half a
+// side, fitPreviewMobile's margin).
+const FIT_SPARE_V_PX = 16;
+const FIT_SPARE_H_PX = 36;
 
 export interface CompareDevState {
   pair: [string, string] | null;
@@ -110,7 +118,13 @@ export interface CompareDevState {
   /** Measured band bottom (px from viewport top): the occluder's top edge, or 0
    *  on desktop. QA asserts the vessel box clears this. */
   bandTopPx: number;
-  /** The vessel's projected screen box (px) — QA asserts bottom < bandTopPx. */
+  /** Measured band top on a phone (px from viewport top): Leave's bottom edge plus
+   *  its clearance, which the vessel's top never crosses; 0 on desktop. */
+  bandCeilPx: number;
+  /** The applied end-card fit: the orbit distance over the default (1 = none). */
+  fitScale: number;
+  /** The drawn vessel's screen box (px): the silhouette of its outermost shell
+   *  through the live projection — QA asserts it clears the band's edges. */
   vesselBox: { top: number; bottom: number; left: number; right: number };
   /** The vessel's centre through the live projection, in NDC: a probe places it
    *  on the canvas's own box without the mode's idea of the viewport. */
@@ -162,6 +176,9 @@ export class VolumeCompareMode {
   private pourPanY = 0; // eased vertical pan centring the vessel in the measured band
   private appliedPanY = 0; // vertical pan already applied (a delta each frame)
   private measuredBandTopPx = 0; // top edge of the bottom occluder (bar/sheet); 0 = desktop
+  private measuredBandCeilPx = 0; // Leave's bottom edge + clearance on a phone; 0 = desktop
+  private fitScale = 1; // eased end-card fit: orbit distance over the default
+  private appliedFitScale = 1; // fit already applied to the camera's distance
   // The occluder moves only on layout events: measure when one is flagged,
   // not every frame (a layout read right after the readout's text writes
   // is a forced synchronous layout, up to 60 a second on a phone).
@@ -169,6 +186,7 @@ export class VolumeCompareMode {
   private bandObserver: ResizeObserver | null = null;
   private bandEndCardShown = false;
   private vesselCenterScratch = new THREE.Vector3();
+  private fitOffsetScratch = new THREE.Vector3();
   private previewLabelScratch = new THREE.Vector3();
   private panelClock = 0;
   // The live-pile cap the brim check reads — marbleTotalCap scaled once at
@@ -429,54 +447,88 @@ export class VolumeCompareMode {
   /**
    * MEASURED framing (replaces the old fixed applyPourPan): on a ≤640px phone the
    * pour panel is a bottom bar (and the end card a bottom sheet), so the visible
-   * band runs from the viewport top down to the top edge of whichever bottom
-   * occluder is up — the end-card sheet if shown, else the bar. Pan the vessel UP
-   * so it centres in that band and never sits behind the bar. The magnitude is
-   * measured from the occluder's top edge and the current distance (the vertical
-   * projection factor P11 = projectionMatrix[1][1]) rather than a fixed guess, so
-   * it re-tracks the row-4 grow, the card open/close, and resize. Same
-   * equal-translation trick as the card pan (target + camera together), so zoom
-   * and the distance-keyed resize stay indifferent. Desktop keeps the top-right
-   * panel + horizontal applyCardPan and gets no vertical pan.
+   * band runs from under the Leave chip down to the top edge of whichever bottom
+   * occluder is up — the end-card sheet if shown, else the bar. Pan the vessel so
+   * it centres on the screen's top half above that occluder (barTop / 2) and never
+   * sits behind it; if that would put the drawn vessel's top under Leave, push it
+   * down until it clears. The magnitude is measured from the occluder's top edge
+   * and the vessel's depth rather than a fixed guess, so it re-tracks the row-4
+   * grow, the card open/close, and resize. Same equal-translation trick as the
+   * card pan (target + camera together), so zoom and the distance-keyed resize
+   * stay indifferent. Desktop keeps the top-right panel + horizontal applyCardPan
+   * and gets no vertical pan.
+   *
+   * The band can be shorter than the vessel (the end card, or the pour bar on a
+   * short phone): then the camera also backs off along its line of sight (an
+   * eased fit scale on the default distance) until the vessel fits between Leave
+   * and the occluder, and comes back when the room does. Under the end card it
+   * also keeps a margin each side; the pour pose keeps its own width framing
+   * (fitPreviewMobile). A user zoom wins: the fit moves the camera only while it
+   * still sits at the default distance times the fit already applied.
    */
   private applyMeasuredFraming(dt: number): void {
     this.remeasureBand();
     const viewport = viewportSize();
+    const ease = 1 - Math.exp(-dt / 0.25); // ~0.7 s
     let wantPanY = this.pourPanY; // hold by default (desktop, sub-unity, or mid-drag)
+    let wantFit = this.fitScale;
     // Freeze while the user is orbiting so the centring never fights a vertical
     // drag; resume centring the moment they let go.
     if (viewport.width <= MOBILE_BREAKPOINT_PX && !this.comparison.subUnity && !this.dragging) {
+      const vw = viewport.width || 1;
       const vh = viewport.height || 1;
       const barTop = this.measuredBandTopPx > 0 ? this.measuredBandTopPx : vh;
-      const desiredCentrePx = barTop / 2; // centre of the band [0, barTop]
-      // Measure the ACTUAL projected vessel centre (includes the pan applied so
-      // far) and drive it to the band centre — a feedback loop, so it is exact
+      const ceil = this.measuredBandCeilPx;
+      // Measure the ACTUAL projected vessel (includes the pan applied so far) and
+      // drive its centre to the target — a feedback loop, so it is exact
       // regardless of the elevation/target baseline the analytic pan mis-estimated.
-      const box = this.vesselScreenBox();
-      const errPx = (box.top + box.bottom) / 2 - desiredCentrePx; // + → vessel too low
+      const v = this.projectVessel(this.compareScene.vesselDrawnRadius());
+      let desiredCentrePx = barTop / 2;
+      const aboveCentre = v.cy - v.top; // the drawn silhouette above the centre
+      if (desiredCentrePx - aboveCentre < ceil) desiredCentrePx = ceil + aboveCentre;
+      const errPx = v.cy - desiredCentrePx; // + → vessel too low
       const p11 = this.camera.projectionMatrix.elements[5] || 2.7;
-      const worldPerPx = this.lastDefaultDistance / (p11 * vh * 0.5);
+      const worldPerPx = v.depth / (p11 * vh * 0.5);
       wantPanY = this.pourPanY - errPx * worldPerPx; // pan up (−) to lift a low vessel
+      // The size shrinks with distance, so the fit already applied times the live
+      // overflow is the fit the vessel needs (a feedback loop like the pan).
+      const overHeight = (v.bottom - v.top + FIT_SPARE_V_PX) / Math.max(1, barTop - ceil);
+      const overWidth = this.panel.isEndCardShown() ? (v.right - v.left + FIT_SPARE_H_PX) / vw : 0;
+      wantFit = Math.max(1, this.appliedFitScale * Math.max(overHeight, overWidth));
     } else if (viewport.width > MOBILE_BREAKPOINT_PX || this.comparison.subUnity) {
       wantPanY = 0; // desktop / sub-unity: no vertical pan (applyCardPan owns the card)
+      wantFit = 1;
     }
-    this.pourPanY += (wantPanY - this.pourPanY) * (1 - Math.exp(-dt / 0.25)); // ~0.7 s ease
+    this.pourPanY += (wantPanY - this.pourPanY) * ease;
     const delta = this.pourPanY - this.appliedPanY;
     if (Math.abs(delta) > 1e-6) {
       this.controls.target.y += delta;
       this.camera.position.y += delta;
       this.appliedPanY = this.pourPanY;
     }
+    // The fit: only while the camera still sits where the framing put it.
+    const offset = this.fitOffsetScratch.copy(this.camera.position).sub(this.controls.target);
+    const atDefault = Math.abs(offset.length() - this.lastDefaultDistance * this.appliedFitScale) < 0.05;
+    if (!atDefault) return;
+    this.fitScale += (wantFit - this.fitScale) * ease;
+    if (Math.abs(this.fitScale - this.appliedFitScale) > 1e-6) {
+      const dist = this.lastDefaultDistance * this.fitScale;
+      // OrbitControls would clamp a fit past its zoom-out limit straight back.
+      this.controls.maxDistance = Math.max(this.controls.maxDistance, dist);
+      this.camera.position.copy(this.controls.target).add(offset.setLength(dist));
+      this.appliedFitScale = this.fitScale;
+    }
   }
 
   /**
    * Measure the top edge (px from the viewport top) of the bottom occluder — the
-   * end-card sheet if it is up (the bar hides under it), else the pour bar. 0 on
-   * desktop (no bottom occluder, no vertical pan). Measured only when flagged
-   * dirty: activation, a resize, the end card appearing or going, or the bar
-   * changing size (a ResizeObserver, created the first time the bar is
-   * measured, catches the row growing; without the API those changes are
-   * picked up by the next resize or end-card edge).
+   * end-card sheet if it is up (the bar hides under it), else the pour bar — and
+   * the band's ceiling under the Leave chip. Both 0 on desktop (no bottom
+   * occluder, no vertical pan). Measured only when flagged dirty: activation, a
+   * resize, the end card appearing or going, or the bar changing size (a
+   * ResizeObserver, created the first time the bar is measured, catches the row
+   * growing; without the API those changes are picked up by the next resize or
+   * end-card edge).
    */
   private remeasureBand(): void {
     const endCardShown = this.panel.isEndCardShown();
@@ -489,8 +541,12 @@ export class VolumeCompareMode {
     const viewport = viewportSize();
     if (viewport.width > MOBILE_BREAKPOINT_PX) {
       this.measuredBandTopPx = 0;
+      this.measuredBandCeilPx = 0;
       return;
     }
+    // Leave's rect already carries the safe-area inset its CSS adds.
+    const leave = document.getElementById('compare-leave');
+    this.measuredBandCeilPx = leave ? leave.getBoundingClientRect().bottom + LEAVE_CLEARANCE_PX : 0;
     const vh = viewport.height || 1;
     if (endCardShown) {
       const card = document.querySelector('.compare-endcard-card') as HTMLElement | null;
@@ -507,8 +563,16 @@ export class VolumeCompareMode {
     this.measuredBandTopPx = bar ? bar.getBoundingClientRect().top : vh;
   }
 
-  /** The vessel's projected screen box (px) — QA asserts it clears the bar. */
-  private vesselScreenBox(): { top: number; bottom: number; left: number; right: number } {
+  /**
+   * The vessel (a sphere of radius r at the origin) through the live camera: its
+   * projected centre (px), its view-space depth, and the exact screen box of its
+   * silhouette. Off-axis a sphere projects larger than r over its depth and not
+   * centred on its centre's projection, so each edge comes from the plane through
+   * the camera's own x (or y) axis tangent to the sphere.
+   */
+  private projectVessel(r: number): {
+    cx: number; cy: number; depth: number; top: number; bottom: number; left: number; right: number;
+  } {
     const { width, height } = viewportSize();
     const vw = width || 1;
     const vh = height || 1;
@@ -519,10 +583,36 @@ export class VolumeCompareMode {
     this.vesselCenterScratch.set(0, 0, 0).project(this.camera);
     const cx = (this.vesselCenterScratch.x * 0.5 + 0.5) * vw;
     const cy = (1 - (this.vesselCenterScratch.y * 0.5 + 0.5)) * vh;
-    const dist = Math.max(0.001, this.camera.position.length()); // camera → vessel (origin)
-    const p11 = this.camera.projectionMatrix.elements[5] || 2.7;
-    const rPx = (p11 * 1) / dist * (vh / 2); // studio R = 1
-    return { top: cy - rPx, bottom: cy + rPx, left: cx - rPx, right: cx + rPx };
+    const e = this.camera.matrixWorldInverse.elements; // the origin in view space is the translation
+    const x = e[12];
+    const y = e[13];
+    const depth = Math.max(r + 1e-3, -e[14]);
+    const p = this.camera.projectionMatrix.elements;
+    const p00 = p[0] || 1;
+    const p11 = p[5] || 2.7;
+    // Slopes (y/depth or x/depth) of the two tangent planes along one axis.
+    const k = depth * depth - r * r;
+    const slopes = (c: number): [number, number] => {
+      const root = r * Math.sqrt(Math.max(0, c * c + k));
+      return [(c * depth - root) / k, (c * depth + root) / k];
+    };
+    const [yLo, yHi] = slopes(y);
+    const [xLo, xHi] = slopes(x);
+    return {
+      cx,
+      cy,
+      depth,
+      top: (1 - p11 * yHi) * vh * 0.5,
+      bottom: (1 - p11 * yLo) * vh * 0.5,
+      left: (1 + p00 * xLo) * vw * 0.5,
+      right: (1 + p00 * xHi) * vw * 0.5,
+    };
+  }
+
+  /** The drawn vessel's screen box (px) — QA asserts it clears the band. */
+  private vesselScreenBox(): { top: number; bottom: number; left: number; right: number } {
+    const v = this.projectVessel(this.compareScene.vesselDrawnRadius());
+    return { top: v.top, bottom: v.bottom, left: v.left, right: v.right };
   }
 
   /** Phase + slider + pause → the scene's per-frame commands. */
@@ -1089,6 +1179,8 @@ export class VolumeCompareMode {
     this.appliedPanX = 0;
     this.pourPanY = 0;
     this.appliedPanY = 0;
+    this.fitScale = 1; // and the end-card fit: the camera goes back to the default
+    this.appliedFitScale = 1;
     const aspect = this.camera.aspect;
     if (this.comparison.subUnity) {
       this.frameSubUnity(aspect);
@@ -1234,9 +1326,10 @@ export class VolumeCompareMode {
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     this.compareScene.onResize();
-    // Re-fit only while the camera still sits at the default (a user zoom sticks).
+    // Re-fit only while the camera still sits at the default, end-card fit
+    // included (a user zoom sticks).
     const current = this.camera.position.distanceTo(this.controls.target);
-    if (Math.abs(current - this.lastDefaultDistance) < 0.05) {
+    if (Math.abs(current - this.lastDefaultDistance * this.appliedFitScale) < 0.05) {
       this.frameForComparison();
     }
   }
@@ -1328,6 +1421,8 @@ export class VolumeCompareMode {
       fallersLive: this.compareScene.fallersLive(),
       liquidLevelY: s?.liquidLevelY ?? 0,
       bandTopPx: this.measuredBandTopPx,
+      bandCeilPx: this.measuredBandCeilPx,
+      fitScale: this.appliedFitScale,
       vesselBox,
       vesselNdc: { x: this.vesselCenterScratch.x, y: this.vesselCenterScratch.y },
       frameDist: this.lastDefaultDistance,

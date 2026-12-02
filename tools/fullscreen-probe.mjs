@@ -57,7 +57,8 @@
 //                strip and the sheet or the side panel leave, wholly inside
 //                it, at a desktop window and at 390×844; the hover card stays
 //                inside the box; and on a phone the compare vessel centres in
-//                the band above the pour bar.
+//                the band above the pour bar and, poured to the end card,
+//                sits whole between Leave and the sheet.
 //   tabstops     the tutorial card's buttons are Tab stops only while the card
 //                shows: Tab walked through the whole page never lands on them
 //                before the tutorial or after it is skipped, and does while it
@@ -591,6 +592,29 @@ try {
       const vdetail = { vesselY: round1(vesselY), bandTopPx: round1(vc.state.bandTopPx), bar: vc.bar, boxHeight: vbox.height, modeVesselBox: vc.state.vesselBox };
       check(near(vesselY, vc.state.bandTopPx / 2, 3), `toolbox ${label}: How many fit? centres the vessel in the band above the bar, on the box`, vdetail);
       await page.screenshot({ path: `${OUT}/toolbox-compare-${label}.png` });
+      // Poured to the end card, the sheet takes the lower half: the drawn vessel
+      // (its outermost shell's silhouette) stays whole between Leave and the sheet.
+      await page.evaluate(() => window.__moon.comparePreset('fill'));
+      const pourStart = Date.now();
+      for (let lastLog = 0; ; ) {
+        const st = await page.evaluate(() => window.__moon.compareState());
+        if (st.endCardShown) break;
+        if (st.phase === 'spilling') await page.evaluate(() => window.__moon.compareSkip());
+        const s = Math.round((Date.now() - pourStart) / 1000);
+        if (s >= 150) break;
+        if (s - lastLog >= 10) { console.log(`       pouring to the end card: ${s} s, ${st.phase}, ${Math.round(st.fillFraction * 100)} %`); lastLog = s; }
+        await sleep(2000);
+      }
+      await settle(page, 2500);
+      const end = await page.evaluate(() => {
+        const rect = (el) => { const r = el?.getBoundingClientRect(); return r ? { top: r.top, bottom: r.bottom } : null; };
+        return { state: window.__moon.compareState(), leave: rect(document.getElementById('compare-leave')), card: rect(document.querySelector('.compare-endcard-card')) };
+      });
+      const ebox = end.state.vesselBox;
+      const edetail = { vessel: { top: round1(ebox.top), bottom: round1(ebox.bottom) }, leaveBottom: end.leave?.bottom, cardTop: end.card?.top, fitScale: end.state.fitScale, bandCeilPx: end.state.bandCeilPx };
+      check(end.state.endCardShown && end.leave && end.card && ebox.top >= end.leave.bottom && ebox.bottom <= end.card.top,
+        `toolbox ${label}: at the end card the drawn vessel sits whole between Leave and the card`, edetail);
+      await page.screenshot({ path: `${OUT}/toolbox-compare-${label}-end.png` });
       await context.close();
     }
   }

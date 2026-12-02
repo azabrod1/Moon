@@ -277,6 +277,83 @@ export const SUB_UNITY_LOOM_RF = 2.5;
 // as "went in as far as it fits", not balanced on a pole. Display-only radius.
 const SUBUNITY_MOUTH_R = 0.35;
 const SUBUNITY_MOUTH_PLANE_Y = Math.sqrt(CONTAINER_R * CONTAINER_R - SUBUNITY_MOUTH_R * SUBUNITY_MOUTH_R);
+// The orbit's zoom-out limit while a sub-unity pose is framed (the mode sets its
+// controls to it). The giant's mesh below is sized to what a camera within it sees.
+export const SUB_UNITY_MAX_DISTANCE = 30;
+
+/** The sub-unity filler's centre height: tangent to the mouth-rim circle, so it
+ *  sits in the opening like an egg in a cup (see showSubUnity). */
+export function subUnityCenterY(rf: number): number {
+  return SUBUNITY_MOUTH_PLANE_Y + Math.sqrt(Math.max(0, rf * rf - SUBUNITY_MOUTH_R * SUBUNITY_MOUTH_R));
+}
+
+// --- the sub-unity giant's mesh ---------------------------------------------
+// The giant renders tens to hundreds of times the vessel's radius (the Moon in
+// Jupiter 40×, Earth in the Sun 109×, the Moon in the Sun 400×), with its bottom
+// pole in the vessel's mouth. The camera sees only a cap round that pole,
+// magnified enormously, and a shared low-poly sphere breaks the limb there into
+// straight facets. So the giant gets a mesh of its own: a cap no larger than any
+// camera the controls allow can see, rung finely enough that its limb stays
+// within half a device pixel of the true circle for any camera that keeps the
+// framing's clearance from the giant.
+//
+// The farthest a camera gets from the bottom pole: the zoom-out limit from the
+// controls' target, plus the target's own offset from the pole (under 1.6 units
+// at every ratio), rounded up.
+const LOOM_REACH = SUB_UNITY_MAX_DISTANCE + 2;
+const LOOM_CAP_SEGMENTS = 512;
+const LOOM_CAP_MIN_RINGS = 32;
+// Above this many rings the 512 segments round each ring, not the rings, bound the error.
+const LOOM_CAP_MAX_RINGS = 288;
+// The ring step at rf = 1, in radians; it shrinks as rf^(−1/4) (loomCapRings).
+const LOOM_RING_STEP = 0.02;
+
+/**
+ * The polar angle, from the giant's bottom pole, of the largest cap a camera
+ * within `reach` of that pole can see. A point on a sphere is in view only from
+ * above its tangent plane, and the tangent plane at polar angle θ passes
+ * rf·(1 − cos θ) from the pole, so nothing beyond acos(1 − reach/rf) is ever
+ * seen. Once reach ≥ 2·rf the camera can go over the top: the whole sphere (π).
+ */
+export function loomCapAngle(rf: number, reach = LOOM_REACH): number {
+  return Math.acos(Math.max(-1, 1 - reach / rf));
+}
+
+/**
+ * Rings across the cap. A ring's chord sags rf·Δθ²/8 inside the sphere, and the
+ * nearest limb a camera keeping the framing's clearance h sees is about
+ * √(2·rf·h) away, so the limb's error on screen goes as √rf·Δθ²: the ring step
+ * shrinks as rf^(−1/4). The step is set so the limb stays under half a device
+ * pixel on a 3× phone for every camera the controls allow that keeps
+ * frameSubUnity's 0.4 clearance from the giant (the vitest checks it).
+ */
+export function loomCapRings(rf: number): number {
+  const rings = Math.ceil((loomCapAngle(rf) * Math.pow(rf, 0.25)) / LOOM_RING_STEP);
+  return Math.min(LOOM_CAP_MAX_RINGS, Math.max(LOOM_CAP_MIN_RINGS, rings));
+}
+
+/**
+ * The giant's mesh for a filler of studio radius rf: the unit-sphere cap round
+ * the bottom (−Y) pole that loomCapAngle allows, scaled by rf on the mesh. Its
+ * uv keeps the whole sphere's layout, so the giant's map and the Sun's
+ * granulation land where they would on a full sphere; position.y stays the unit
+ * sphere's, which the boulder shader's melt front reads.
+ */
+export function loomCapGeometry(rf: number): THREE.SphereGeometry {
+  const theta = loomCapAngle(rf);
+  const thetaStart = Math.PI - theta;
+  const rings = loomCapRings(rf);
+  const geo = new THREE.SphereGeometry(1, LOOM_CAP_SEGMENTS, rings, 0, Math.PI * 2, thetaStart, theta);
+  // Three spreads uv.y over the cap alone (1 at its edge, 0 at the pole). Put
+  // each ring back at its place on the whole sphere: v = 1 − polar angle / π.
+  const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
+  for (let i = 0; i < uv.count; i++) {
+    const ring = Math.floor(i / (LOOM_CAP_SEGMENTS + 1));
+    uv.setY(i, 1 - (thetaStart + (ring / rings) * theta) / Math.PI);
+  }
+  return geo;
+}
+
 // A drained (popped) ball scales out over this long — a quick unwind, not a cut.
 const DRAIN_SHRINK_S = 0.15;
 // Max solids popped per frame on a drain, so a full-slider yank unwinds in a
@@ -1398,6 +1475,9 @@ export class CompareScene {
   private ghostTex: THREE.Texture | null = null;
   private emptyTex: THREE.Texture; // 1×1 default so the ghost sampler is always bound
   private atmosphere: THREE.Mesh | null = null;
+  // The vessel's outermost drawn radius: the atmosphere ghost's shell when the
+  // container has one, else the glass (the mode frames the phone view to it).
+  private drawnRadius = CONTAINER_R;
 
   // Presentation reveal: the vessel (glass shells + atmosphere halo) is held hidden
   // through the async pair load and eased in only once the pair is fully applied, so
@@ -1437,6 +1517,10 @@ export class CompareScene {
   };
   private subUnityRf = 1; // the rendered sub-unity filler radius (capped; the mode frames to it)
   private subUnityFillerY = 1; // the wedged filler's centre height (the mode frames + guards to it)
+  // The sub-unity giant's own cap mesh (loomCapGeometry), built for loomGeoRf and
+  // worn by boulder mesh 0 only while the pose shows; per pair, never pooled.
+  private loomGeo: THREE.SphereGeometry | null = null;
+  private loomGeoRf = 0;
   private spoutFlow = 0; // 0..1 tapered spout throughput
   private pourCarry = 0; // fractional-spawn carry across frames
   private meltCarry = 0; // fractional-melt carry across frames
@@ -1987,8 +2071,10 @@ export class CompareScene {
     this.fillerMesh.count = 0;
     // Hide BOTH boulder-pool meshes — they carry boulder drops AND the sub-unity
     // filler, so a leftover would linger when switching from a boulder/sub-unity
-    // pair to a marble one. Drops / showSubUnity re-show what they need.
+    // pair to a marble one. Drops / showSubUnity re-show what they need. Mesh 0
+    // takes the shared sphere back from the giant's cap (showSubUnity re-dresses it).
     for (const m of this.boulderPool) m.visible = false;
+    this.boulderPool[0].geometry = this.boulderGeo;
     this.boulders.length = 0;
     this.boulderCommitted = 0;
     this.drainShrink.length = 0;
@@ -2123,6 +2209,7 @@ export class CompareScene {
     this.atmosphere.geometry.dispose();
     (this.atmosphere.material as THREE.Material).dispose();
     this.atmosphere = null;
+    this.drawnRadius = CONTAINER_R;
   }
 
   /**
@@ -2145,6 +2232,16 @@ export class CompareScene {
     this.fillerMap?.dispose();
     this.fillerMap = null;
     this.disposeAtmosphere();
+    this.disposeLoomGeometry();
+  }
+
+  /** Hand the sub-unity giant's cap mesh back (mesh 0 takes the shared sphere first). */
+  private disposeLoomGeometry(): void {
+    if (!this.loomGeo) return;
+    this.boulderPool[0].geometry = this.boulderGeo;
+    this.loomGeo.dispose();
+    this.loomGeo = null;
+    this.loomGeoRf = 0;
   }
 
   private applyMouth(comparison: Comparison): void {
@@ -2177,6 +2274,7 @@ export class CompareScene {
     if (!params) return; // airless bodies (and Sun) get no ghost shell
     this.atmosphere = makeAtmosphereGhost(params);
     this.group.add(this.atmosphere);
+    this.drawnRadius = CONTAINER_R * params.scale;
   }
 
   /**
@@ -2281,9 +2379,10 @@ export class CompareScene {
 
   /**
    * Sub-unity pose: one filler at true relative scale r_f = n^(−1/3) (> 1),
-   * internally tangent at the container's bottom pole so it pokes out the top.
-   * Reuses boulder mesh 0 as a plain lit planet (molten front off). The vessel
-   * stays whole (the mouth is regime-gated away). Never routed through the solver.
+   * wedged in the vessel's display mouth so it pokes out the top. Boulder mesh 0
+   * plays it as a plain lit planet (molten front off), wearing the giant's own cap
+   * mesh (loomCapGeometry, built for this rf) in place of the shared boulder
+   * sphere until configurePour hands that back. Never routed through the solver.
    */
   showSubUnity(comparison: Comparison): void {
     // The TRUE relative scale — Moon-in-Jupiter r_f ≈ 40, Earth-in-Sun ≈ 109,
@@ -2302,13 +2401,19 @@ export class CompareScene {
     // The loom giant's limb over-minifies (tiny map patch stretched huge → the
     // sampler falls to blurry high mips): bias toward a sharper mip here only.
     u.uLodBias.value = -0.75;
+    if (!this.loomGeo || this.loomGeoRf !== rf) {
+      this.disposeLoomGeometry();
+      this.loomGeo = loomCapGeometry(rf);
+      this.loomGeoRf = rf;
+    }
+    mesh.geometry = this.loomGeo;
     mesh.scale.setScalar(rf);
     // Wedged in the vessel's mouth like an egg in a cup: tangent to the mouth-rim
     // circle (radius SUBUNITY_MOUTH_R at the mouth plane), so the filler sits IN
     // the opening — "went in as far as it fits", not balanced on a pole. Internal
     // tangency would engulf the opaque-occluded glass; this keeps it visible. The
     // belly faces the camera, so it takes the dedicated underside key.
-    this.subUnityFillerY = SUBUNITY_MOUTH_PLANE_Y + Math.sqrt(Math.max(0, rf * rf - SUBUNITY_MOUTH_R * SUBUNITY_MOUTH_R));
+    this.subUnityFillerY = subUnityCenterY(rf);
     mesh.position.set(0, this.subUnityFillerY, 0);
     u.uSunDir.value.copy(SUB_UNITY_LOOM_KEY);
     // Light the tiny vessel from the giant overhead (the glass shader's loom branch);
@@ -3482,6 +3587,12 @@ export class CompareScene {
     setStarfieldPixelRatio(this.starfield, this.renderer.getPixelRatio(), this.renderer.getPixelRatio());
   }
 
+  /** The vessel's outermost drawn radius (studio units): the atmosphere ghost's
+   *  shell when the container has one, else the glass at CONTAINER_R. */
+  vesselDrawnRadius(): number {
+    return this.drawnRadius;
+  }
+
   /** The starfield's applied point-size pixel ratio — QA reads this to assert
    *  onResize retuned it AFTER the renderer's ratio was reapplied on a DPR change. */
   getStarfieldPixelRatio(): number {
@@ -3581,6 +3692,7 @@ export class CompareScene {
     this.rippleMat.dispose();
     this.grainGeo.dispose();
     this.grainMat.dispose();
+    this.disposeLoomGeometry();
     this.boulderGeo.dispose();
     for (const b of this.boulderPool) (b.material as THREE.Material).dispose();
 

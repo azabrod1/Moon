@@ -89,14 +89,18 @@ export const SATURN_RING_OUTER_FADE_START = 0.995;
  *  diffuse at its inner edge, which the D ring continues inside. */
 export const SATURN_RING_INNER_FADE_END = 0.05;
 
-/** Each band's opacity on Saturn's strip, 0..1. The C ring ramps from `cInner`
- *  at its inner edge to `cOuter` at the B ring. */
+/** Each band's opacity on Saturn's strip, 0..1, from the normal optical
+ *  depths the NSSDC sheet lists (an opacity of 1 − e^−τ): the B ring at τ 0.4
+ *  to 2.5 nearly solid, the A ring at 0.4 to 1.0 about two thirds, the C ring
+ *  at 0.05 to 0.35 about a fifth, and the Cassini Division at 0 to 0.1 nearly
+ *  clear. The C ring ramps from `cInner` at its inner edge to `cOuter` at the
+ *  B ring. The Encke Gap is emptier than the Division. */
 export const SATURN_BAND_ALPHA = {
-  cInner: 0.225,
-  cOuter: 0.525,
-  b: 0.75,
-  cassini: 0.04,
-  a: 0.5625,
+  cInner: 0.15,
+  cOuter: 0.25,
+  b: 0.92,
+  cassini: 0.08,
+  a: 0.65,
   encke: 0.06,
 } as const;
 

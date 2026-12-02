@@ -11,12 +11,14 @@
  * one-shot aim lead so the pass geometry survives the target's own orbital
  * motion) in two pose builders that share their standoff, their scoring and
  * their aim helpers but not their candidate search — the planet path fans
- * azimuth and elevation around the sun line and filters the fan against the
- * rings; the moon path tries the sun side and falls back to the outward
- * radial. Unifying the two searches would reorder the candidates, which is a
- * different pose, so the law is what is shared and the search is not. Plus
- * the legacy "postcard" framing kept verbatim for authored scenes (tutorial,
- * historic journeys, the dev screenshot bridge).
+ * azimuth and elevation around the sun line, never past a right angle off
+ * it, filters the fan against the rings, and where no lane is clean ships
+ * one whose approach no moon brakes; the moon path tries the sun side and
+ * falls back to the outward radial. Unifying the two searches would reorder
+ * the candidates, which is a different pose, so the law is what is shared
+ * and the search is not. Plus the legacy "postcard" framing kept verbatim
+ * for authored scenes (tutorial, historic journeys, the dev screenshot
+ * bridge).
  * Alongside them, the shell-contact park and the moving-body speed credit
  * make flying into a body's keep-out shell a stop rather than a reversal or
  * a trap: the heading is never touched, a ship thrusting into the shell
@@ -936,6 +938,30 @@ const LANE_EXIT_DIST_RADII = 4;
  *  edge-on through the camera. */
 const RING_MIN_PASS_ALTITUDE_RADII = 0.5;
 
+/** A dirty lane may ship only if its approach glide keeps at least this
+ *  share of the target's own law: the lowest ratio of the ship's speed to
+ *  K × the height above the target, on the approach window, at steps where
+ *  a lane body's cap binds below the dial. That is flyby-probe's own measure
+ *  of a braked approach, whose contract is 0.8 (a foreign cap shadowing the
+ *  glide at 0.83 reads as a slightly cautious arrival; at 0.54 the speed
+ *  surges on every handover). The gate sits above the contract for
+ *  headroom. */
+export const LANE_APPROACH_GATE = 0.85;
+
+/** The approach window that measure reads, in the probe's own terms: the
+ *  closing leg from 0.8 of the drop distance in to 2.5 target radii from the
+ *  centre. The inner bound keeps the sling round perigee, where the target's
+ *  own cap legitimately opens, out of the measure; the probe's one-second
+ *  cut before perigee falls inside it for every planet pass. */
+const APPROACH_WINDOW_INNER_RADII = 2.5;
+const APPROACH_WINDOW_OUTER_SHARE = 0.8;
+
+/** A planet drop never sits more than this far off the sunward radial, so
+ *  the destination arrives at least half lit. A drop past it comes in over
+ *  the night side: the user flies the whole approach toward a black disc
+ *  with labels. */
+export const PLANET_DROP_MAX_OFF_SUN_DEG = 90;
+
 /** Candidate drop directions for a planet flyby, as rotations off the
  *  sunward radial: azimuth steps in the scene-horizontal basis, elevation
  *  steps out of it. Ordered by total off-sun angle at build time, so the
@@ -945,10 +971,13 @@ const PLANET_DROP_EL_DEG = [0, 25, -25];
 
 /** The wide net, tried only when every narrow candidate reads a dirty lane:
  *  a satellite system face-on to the sun line (Uranus near solstice) wraps
- *  ALL near-sun approaches in its moonlet shells — the lane must leave the
- *  disc axis entirely, and a half-lit arrival beats an arrival that reads
- *  another body's brakes. Measured: Miranda + Bianca held a sun-line Uranus
- *  approach to 0.54 of its own law with two handover surges. */
+ *  ALL near-sun approaches in its moonlet shells, so the lane must leave the
+ *  disc axis entirely. Measured: Miranda + Bianca held a sun-line Uranus
+ *  approach to 0.54 of its own law with two handover surges. The net leaves
+ *  the axis by elevation and azimuth but stays inside
+ *  PLANET_DROP_MAX_OFF_SUN_DEG: at these elevations every azimuth past 90°
+ *  is cut, so a half-lit arrival is as far round as it goes. The list keeps
+ *  the full circle so that the cap, not the list, states the rule. */
 const PLANET_DROP_WIDE_AZ_DEG = [0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180];
 const PLANET_DROP_WIDE_EL_DEG = [40, -40, 60, -60];
 
@@ -1091,6 +1120,23 @@ function poseLaneScore(
   );
 }
 
+function poseLaneDetail(
+  inp: ArrivalInputs,
+  position: THREE.Vector3,
+  aimPoint: THREE.Vector3,
+): LaneDetail {
+  return scoreApproachLaneDetail(
+    position,
+    aimPoint,
+    inp.targetPos,
+    inp.renderedR,
+    inp.laneBodies ?? [],
+    inp.commandedAUPerS ?? Infinity,
+    inp.timeRate ?? 1,
+    LANE_EXIT_DIST_RADII * inp.renderedR,
+  );
+}
+
 /** True when the aim ray keeps the authored clearance from the target's
  *  ring sheet: its closest approach to the center holds at least
  *  RING_MIN_PASS_ALTITUDE_RADII of plane altitude, and its ring-plane
@@ -1139,11 +1185,20 @@ function rayClearsRingSheet(
  * would cross the ring sheet inside the annulus or fly it edge-on (Uranus
  * near solstice: the sun line approaches the ring pole, no over-the-rings
  * pass exists from there, and the fan's elevation steps rotate the approach
- * off the sun line instead). Among survivors the first lane-clean candidate
- * (score ≥ LANE_CLEAN_RATIO against the target's satellites) wins; if none
- * is clean, the best lane ships — and if the ring filter rejects the whole
- * fan (unreachable for the catalog's tilts), the plain sunward flyover
- * ships unfiltered rather than failing the jump.
+ * off the sun line instead). No candidate sits past
+ * PLANET_DROP_MAX_OFF_SUN_DEG, in either net. Among survivors the first
+ * lane-clean candidate (score ≥ LANE_CLEAN_RATIO against the target's
+ * satellites) wins. If none is clean, the fallback ranks on two keys: first
+ * an approach no moon brakes (approach ≥ LANE_APPROACH_GATE), then the
+ * better whole-run lane, ties keeping the more lit candidate. A satellite
+ * system packed inside the pass (Neptune's and Uranus's inner moons sit
+ * where every perigee goes) leaves no lane clean, and the whole-run score
+ * alone would trade a braked approach for a cleaner exit; the gate spends
+ * the exit leg instead, because the approach is the part the user watches.
+ * If the ring filter rejects the whole fan (unreachable for the catalog's
+ * tilts), the candidate with the most ring-plane altitude ships, and with
+ * no candidate at all the plain sunward flyover ships rather than failing
+ * the jump.
  */
 function planetFlybyPose(inp: ArrivalInputs): ArrivalPose {
   const { targetPos, renderedR } = inp;
@@ -1168,18 +1223,21 @@ function planetFlybyPose(inp: ArrivalInputs): ArrivalPose {
           .addScaledVector(e1, Math.sin(az) * Math.cos(el))
           .addScaledVector(e2, Math.sin(el))
           .normalize();
-        out.push({
-          dir,
-          cost: Math.acos(THREE.MathUtils.clamp(dir.dot(sunDir), -1, 1)),
-        });
+        const cost = Math.acos(THREE.MathUtils.clamp(dir.dot(sunDir), -1, 1));
+        if (cost > PLANET_DROP_MAX_OFF_SUN_DEG * DEG2RAD + 1e-9) continue;
+        out.push({ dir, cost });
       }
     }
     out.sort((a, c) => a.cost - c.cost);
     return out;
   };
 
+  // The dirty-lane fallback, shared by both nets: a candidate whose approach
+  // passes the gate outranks one whose approach does not, and the whole-run
+  // lane decides within each class.
   let best: ArrivalPose | null = null;
   let bestLane = -1;
+  let bestGated = false;
   // Fail-closed datum for the (unreachable-in-catalog) case where the ring
   // filter rejects the WHOLE fan: the least-bad candidate is the one whose
   // pass keeps the most ring-plane altitude — never the unvalidated
@@ -1204,12 +1262,14 @@ function planetFlybyPose(inp: ArrivalInputs): ArrivalPose {
         }
         continue;
       }
-      const lane = inp.laneBodies?.length
-        ? poseLaneScore(inp, position, aimPoint)
-        : 1;
+      const { lane, approach } = inp.laneBodies?.length
+        ? poseLaneDetail(inp, position, aimPoint)
+        : { lane: 1, approach: 1 };
       if (lane >= LANE_CLEAN_RATIO) return flybyPose(inp, position, aimPoint);
-      if (lane > bestLane) {
+      const gated = approach >= LANE_APPROACH_GATE;
+      if ((gated && !bestGated) || (gated === bestGated && lane > bestLane)) {
         bestLane = lane;
+        bestGated = gated;
         best = flybyPose(inp, position, aimPoint);
       }
     }
@@ -1220,7 +1280,7 @@ function planetFlybyPose(inp: ArrivalInputs): ArrivalPose {
   if (narrowClean) return narrowClean;
   // Every lit-face-faithful lane is dirty: cast the wide net before settling
   // — leaving the satellite disc's axis costs arrival phase but removes the
-  // handover dance outright wherever any clean corridor exists.
+  // handover dance outright wherever a clean corridor exists on the lit half.
   const wideClean = tryCandidates(
     buildCandidates(PLANET_DROP_WIDE_AZ_DEG, PLANET_DROP_WIDE_EL_DEG),
   );
@@ -1348,9 +1408,41 @@ export function scoreApproachLane(
   timeRate: number,
   exitDistAU: number,
 ): number {
-  if (laneBodies.length === 0) return 1;
+  return scoreApproachLaneDetail(
+    dropPos, aimPoint, targetPos, targetSurfaceRadiusAU,
+    laneBodies, commandedAUPerS, timeRate, exitDistAU,
+  ).lane;
+}
+
+/** One lane simulation, read two ways. */
+export interface LaneDetail {
+  /** The whole-run lane score: what scoreApproachLane returns. */
+  lane: number;
+  /** The approach glide alone, on flyby-probe's own measure: the lowest
+   *  speed / (K × height above the target) while a lane body's cap binds
+   *  (below the target's pacing, which never exceeds the dial), over the
+   *  approach window (still closing, between 0.8 of the drop distance and
+   *  2.5 target radii from the centre). 1 when no lane body binds there.
+   *  Unlike the lane, it ignores perigee and the exit leg, and it compares
+   *  against the target's own law rather than the dialed pacing: the test
+   *  LANE_APPROACH_GATE applies. */
+  approach: number;
+}
+
+/** scoreApproachLane plus the approach measure, from the same run. */
+export function scoreApproachLaneDetail(
+  dropPos: THREE.Vector3,
+  aimPoint: THREE.Vector3,
+  targetPos: THREE.Vector3,
+  targetSurfaceRadiusAU: number,
+  laneBodies: readonly LaneBody[],
+  commandedAUPerS: number,
+  timeRate: number,
+  exitDistAU: number,
+): LaneDetail {
+  if (laneBodies.length === 0) return { lane: 1, approach: 1 };
   const dir = aimPoint.clone().sub(dropPos);
-  if (dir.lengthSq() < 1e-24) return 1;
+  if (dir.lengthSq() < 1e-24) return { lane: 1, approach: 1 };
   dir.normalize();
   // Zero is a real dial position, not "unlimited": only an absent/invalid
   // input (NaN, negative, Infinity) falls back to the pure glide.
@@ -1363,7 +1455,8 @@ export function scoreApproachLane(
   // slow dial can't outlive a fixed cap; a run that would still truncate is
   // scored FAIL-CLOSED (a truncated simulation proves nothing clean).
   const DT_S = 0.2;
-  const surfaceDist0 = dropPos.distanceTo(targetPos) - targetSurfaceRadiusAU;
+  const dropDist = dropPos.distanceTo(targetPos);
+  const surfaceDist0 = dropDist - targetSurfaceRadiusAU;
   const estimateS = estimatePassDurationS(
     surfaceDist0, targetSurfaceRadiusAU * 0.5, commandedAUPerS,
   );
@@ -1379,6 +1472,9 @@ export function scoreApproachLane(
   const relStart = new THREE.Vector3();
   const relStep = new THREE.Vector3();
   let worst = 1;
+  let approach = 1;
+  const windowInnerAU = APPROACH_WINDOW_INNER_RADII * targetSurfaceRadiusAU;
+  const windowOuterAU = APPROACH_WINDOW_OUTER_SHARE * dropDist;
   let receding = false;
   let elapsed = 0;
   let completed = false;
@@ -1398,6 +1494,7 @@ export function scoreApproachLane(
     prevShip.copy(ship);
     ship.addScaledVector(dir, pace * DT_S);
 
+    let minBodyCap = Infinity;
     for (const body of laneBodies) {
       // Everything in one synchronized window [elapsed, elapsed + DT]: the
       // body starts the step where the ship does, and the closest approach
@@ -1427,10 +1524,22 @@ export function scoreApproachLane(
         bodySurface, body.governedRadiusAU, cosBody,
         k, BODY_APPROACH_V_MIN_AU_S,
       );
+      if (bodyCap < minBodyCap) minBodyCap = bodyCap;
       const withBody = Math.min(pace, bodyCap);
       if (pace > 1e-15) {
         const ratio = withBody / pace;
         if (ratio < worst) worst = ratio;
+      }
+    }
+    // The approach measure: on the closing leg's window, a lane body's cap
+    // below the pacing IS the ship's speed, read against the target's own
+    // glide law.
+    if (!receding && centerDist > windowInnerAU && centerDist < windowOuterAU &&
+        minBodyCap < pace) {
+      const law = k * Math.max(surfaceDist, 0);
+      if (law > 0) {
+        const ratio = minBodyCap / law;
+        if (ratio < approach) approach = ratio;
       }
     }
     elapsed += DT_S;
@@ -1442,7 +1551,10 @@ export function scoreApproachLane(
       break;
     }
   }
-  return completed ? worst : Math.min(worst, LANE_CLEAN_RATIO - 0.01);
+  return {
+    lane: completed ? worst : Math.min(worst, LANE_CLEAN_RATIO - 0.01),
+    approach,
+  };
 }
 
 /** Standoff for a Sun teleport, in photosphere radii: 8 puts a ~14° disc in

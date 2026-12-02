@@ -30,6 +30,7 @@ import {
   defaultOrbitDistance,
   tallSceneDistance,
   SUB_UNITY_LOOM_RF,
+  SUB_UNITY_MAX_DISTANCE,
   type PourControl,
   type PourStatus,
 } from './CompareScene';
@@ -70,7 +71,6 @@ const DEFAULT_CONTAINER = 'Jupiter';
 const DEFAULT_FILLER = 'Earth';
 const FPS_WINDOW = 60;
 const PANEL_TICK_S = 0.1; // ~10 Hz odometer/status refresh
-const SUB_UNITY_MAX_DISTANCE = 30; // controls.maxDistance while a sub-unity pose is framed
 // While the end-card plaque (left) is up, pan the view so the filled vessel reads
 // in the right two-thirds (negative → vessel shifts right). Desktop only; applied
 // as a pan (target + camera together) so the distance-keyed resize is indifferent.

@@ -404,7 +404,7 @@ import {
 } from './world/surfaceDensity';
 import { applyLensShaderUniforms, type LensShaderUniforms } from '../shared/three/lensShader';
 import { setPointEnergyPixelRatio } from '../shared/three/pointEnergy';
-import { isPhoneViewport, onSafeAreaChange, safeAreaInsets, setText, type SafeAreaInsets } from '../shared/dom';
+import { isPhoneViewport, onPhoneViewportChange, onSafeAreaChange, safeAreaInsets, setText, type SafeAreaInsets } from '../shared/dom';
 import { Constellations } from './Constellations';
 import { snapConstellations } from './data/constellationGeometry';
 import { getMoonsByPlanet, MOONS, type MoonData } from './planets/moonData';
@@ -2289,16 +2289,21 @@ export class PlanetariumMode {
   );
   // Whether the chart's control panel is folded down to its glyph chip right
   // now, and what the next map open should show.
-  // Two fields because they answer different questions: a dismissal folds the
-  // panel away without speaking for the user, and only the collapse control
-  // itself banks a preference. NOT to be confused with mapRestorePanel above,
-  // which is about the OBSERVATORY panel.
+  // Separate fields because they answer different questions: a dismissal
+  // folds the panel away without speaking for the user, and only the collapse
+  // control itself banks a preference. NOT to be confused with mapRestorePanel
+  // above, which is about the OBSERVATORY panel.
   private mapPanelCollapsed = false;
-  private mapPanelCollapsedPref = false;
-  // Whether the first map of the session has decided the panel's opening
-  // shape yet. It cannot be decided before then: the answer depends on which
-  // layout the panel lays out in, and that is a measurement.
-  private mapPanelSeeded = false;
+  // The banked shape, one per layout: the phone's bottom sheet and the wide
+  // window's corner panel are different instruments, so a fold banked on one
+  // never speaks for the other. Null until the user folds or opens the panel
+  // in that layout; until then the layout's default holds (mapPanelPrefNow).
+  private mapPanelPref: { phone: boolean | null; wide: boolean | null } = { phone: null, wide: null };
+  // The layout the open map's panel was last shaped for. A resize reshapes
+  // the panel only when the layout itself changes (a rotation, a window
+  // dragged across the breakpoint), never when a phone's browser bar resizes
+  // the page under a panel the user opened.
+  private mapLayoutPhone = false;
   // Whether the gesture guide stands open beside the panel. Reset whenever
   // the panel folds away or the map closes: a rung of the Esc cascade answers
   // this flag, and it must never fire for a card nobody can see.
@@ -2971,6 +2976,10 @@ export class PlanetariumMode {
     // resize would never carry that: the corner chart re-places itself from
     // the new insets on its next rect check (shared/dom onSafeAreaChange).
     onSafeAreaChange((insets) => { this.safeInsets = insets; });
+    // The map's panel follows a change of layout (followMapLayout). onResize
+    // asks first; this catches the engines whose resize event still reads
+    // the old layout.
+    onPhoneViewportChange(() => this.followMapLayout());
     this.useBloom = useBloom;
     this.rendersThroughComposer = rendersThroughComposer;
     this.scenePixelRatio = scenePixelRatio;
@@ -5450,6 +5459,8 @@ export class PlanetariumMode {
     // and the page's own full screen puts the status bar over the page.
     this.safeInsets = safeAreaInsets();
     this.onScenePixelRatioChanged();
+    // Before the panel is measured below, so the labels dodge its new shape.
+    this.followMapLayout();
     // A resize can carry the layout across the breakpoint, and the phone
     // invariant — the expanded sheet and the body card are never up together —
     // is otherwise enforced only on the edges that OPEN one of them. A window
@@ -14611,18 +14622,11 @@ export class PlanetariumMode {
     // it is a thing you open to read once.
     this.mapHelpOpen = false;
     this.mapHud.setHelpOpen(false);
-    // First map of the session: a phone opens with the sheet folded to its
-    // chip. Expanded it is two thirds of the screen and every drawn body
-    // sits behind it — the chart is what the screen is for, and a control
-    // panel over an empty patch of stars is not a map. The desktop panel is a
-    // corner instrument and opens standing. Seeded once, then it is the
-    // session's to remember.
-    if (!this.mapPanelSeeded) {
-      this.mapPanelSeeded = true;
-      this.mapHud.setPanelCollapsed(false);
-      this.mapPanelCollapsedPref = this.isPhoneLayout();
-    }
-    this.mapPanelCollapsed = this.mapPanelCollapsedPref;
+    // The panel opens in the shape this layout last banked, else in the
+    // layout's own default (mapPanelPrefNow), and onResize reshapes it if the
+    // layout changes while the map is open.
+    this.mapLayoutPhone = this.isPhoneLayout();
+    this.mapPanelCollapsed = this.mapPanelPrefNow();
     this.mapHud.setPanelCollapsed(this.mapPanelCollapsed);
     // The find-a-body list is the chart's roster gated by the camera's own
     // accept rule, so every row is a body the pick will actually reach; the
@@ -15596,15 +15600,42 @@ export class PlanetariumMode {
     return isPhoneViewport();
   }
 
+  /** A rotation, or a window dragged across the breakpoint, turns the map's
+   *  panel into the other layout's instrument, so it takes the shape that
+   *  layout remembers (unbanked: the layout chose it, not the user). Only on
+   *  a change of layout, so a phone's browser bar resizing the page never
+   *  refolds a panel the user opened. Called from onResize and from the
+   *  breakpoint's own change event (WebKit answers the media query for the
+   *  old layout during the resize event); whichever comes second finds
+   *  nothing to do. */
+  private followMapLayout(): void {
+    const phone = this.isPhoneLayout();
+    if (!this.isMapOpen() || phone === this.mapLayoutPhone) return;
+    this.mapLayoutPhone = phone;
+    this.setMapPanelCollapsed(this.mapPanelPrefNow(), { bank: false });
+  }
+
+  /** The shape the panel takes in the layout on screen now: what the user
+   *  last banked in this layout, else the layout's default. A phone folds
+   *  the sheet to its chip: expanded it is two thirds of the screen and every
+   *  drawn body sits behind it, and a control panel over an empty patch of
+   *  stars is not a map. A wide window's panel is a corner instrument and
+   *  stands. */
+  private mapPanelPrefNow(): boolean {
+    const phone = this.isPhoneLayout();
+    return this.mapPanelPref[phone ? 'phone' : 'wide'] ?? phone;
+  }
+
   /**
    * Fold the panel away, or bring it back. `bank` decides whether the session
-   * remembers it: only the explicit collapse control speaks for the user, so
-   * an Esc dismissal or the phone's card exclusion leaves the next map open
+   * remembers it, in the layout on screen now (mapPanelPref): only the
+   * explicit collapse control speaks for the user, so an Esc dismissal, the
+   * phone's card exclusion or a change of layout leaves the next map open
    * showing the panel exactly as before.
    */
   private setMapPanelCollapsed(collapsed: boolean, opts: { bank: boolean }): void {
     if (!this.isMapOpen()) return;
-    if (opts.bank) this.mapPanelCollapsedPref = collapsed;
+    if (opts.bank) this.mapPanelPref[this.isPhoneLayout() ? 'phone' : 'wide'] = collapsed;
     if (collapsed === this.mapPanelCollapsed) return;
     this.mapPanelCollapsed = collapsed;
     // Folding the panel takes the open guide with it: the fold is a step

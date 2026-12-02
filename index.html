@@ -2449,7 +2449,13 @@
       z-index: 100;
       transition: opacity 0.8s ease;
     }
-    #loading-screen.hidden { opacity: 0; pointer-events: none; }
+    /* Lifting, the words fade out first (0.15 s) while the black still covers
+       the scene, and only then the black (0.8 s), so the loader's text never
+       sits over the welcome card that waits under it. Both are on the .hidden
+       rules alone: a boot error takes .hidden off, and its message must show
+       at once. */
+    #loading-screen.hidden { opacity: 0; pointer-events: none; transition: opacity 0.8s ease 0.15s; }
+    #loading-screen.hidden h1, #loading-screen.hidden p { opacity: 0; transition: opacity 0.15s ease-out; }
     #loading-screen h1 { font-family: var(--font); font-size: 40px; font-weight: 200; letter-spacing: 12px; color: var(--text-primary); text-transform: uppercase; }
     #loading-screen p { font-family: var(--font); font-size: 13px; color: var(--text-dim); margin-top: 12px; letter-spacing: 2px; }
 
@@ -4784,6 +4790,9 @@
     body.system-map-active #planetarium-btn-autopilot.act-wide .act-glyph { width: 20px; height: 20px; }
     body.system-map-active #planetarium-btn-autopilot .autopilot-lbl { display: none; }
 
+    /* It floats over the body it offers, often a bright disc, so it wears the
+       panels' dark glass and the bright text rather than the cluster's clear
+       glass: its label reads at 4.5:1 or better over a sunlit Venus or Moon. */
     #planetarium-btn-land {
       position: fixed;
       left: 50%;
@@ -4794,8 +4803,17 @@
       pointer-events: auto;
       min-height: 36px;
       bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+      background: var(--panel-bg);
+      color: var(--t1);
       border-color: rgba(var(--accent-rgb), 0.25);
     }
+    #planetarium-btn-land:hover { background: rgba(16, 20, 28, 0.66); color: var(--t1); border-color: rgba(var(--accent-rgb), 0.5); }
+    /* Leave names the body it stands on, and once the view zooms in it sits
+       over that body's lit disc, so it wears the same dark glass and bright
+       text; the cluster's icon buttons keep their clear glass. */
+    #planetarium-btn-leave { background: var(--panel-bg); color: var(--t1); }
+    #planetarium-btn-leave:hover { background: rgba(16, 20, 28, 0.66); border-color: rgba(255, 255, 255, 0.14); }
+    #planetarium-btn-leave:disabled:hover { background: var(--panel-bg); border-color: var(--line); }
 
     /* ============================================= */
     /* MOBILE RESPONSIVE                             */
@@ -5682,7 +5700,7 @@
             <p class="help-lead">Everything you see is in its real place. Planets, moons, and the stars match the actual sky for the date on screen, at real scale.</p>
             <section class="help-section">
               <h4>Flying</h4>
-              <p><span class="help-pointer"><kbd>A</kbd> and <kbd>D</kbd> turn the ship, <kbd>&uarr;</kbd> and <kbd>&darr;</kbd> tip its nose up and down, and <kbd>W</kbd> and <kbd>S</kbd> speed it up and slow it down. <strong>&minus;</strong> and <strong>+</strong> on the bottom bar set the speed too.</span><span class="help-touch">Touch and hold the sky and the ship turns toward your finger: the further from the middle, the harder it turns. <strong>&minus;</strong> and <strong>+</strong> on the bottom bar set the speed. Or switch on <em>Gyro steer</em> in the menu and steer by tilting the phone.</span></p>
+              <p><span class="help-pointer"><kbd>A</kbd> and <kbd>D</kbd> (or <kbd>&larr;</kbd> and <kbd>&rarr;</kbd>) turn the ship, <kbd>&uarr;</kbd> and <kbd>&darr;</kbd> tip its nose up and down, and <kbd>W</kbd> and <kbd>S</kbd> speed it up and slow it down. <strong>&minus;</strong> and <strong>+</strong> on the bottom bar set the speed too. Drag to look around the ship; steer and the camera swings back behind you. <kbd>Space</kbd> pauses.</span><span class="help-touch">Touch and hold the sky and the ship turns toward your finger: the further from the middle, the harder it turns. <strong>&minus;</strong> and <strong>+</strong> on the bottom bar set the speed. Or switch on <em>Gyro steer</em> in the menu and steer by tilting the phone.</span></p>
             </section>
             <section class="help-section">
               <h4>Two speeds</h4>
@@ -5690,7 +5708,7 @@
             </section>
             <section class="help-section">
               <h4>Go anywhere (<svg class="help-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(42 10 10)"><path fill-rule="evenodd" fill="currentColor" stroke="none" d="M10 1.4 C 8.1 3.4 7.1 6.3 7.1 9.5 L 7.1 14.2 C 7.1 14.75 7.5 15.1 8.05 15.1 L 11.95 15.1 C 12.5 15.1 12.9 14.75 12.9 14.2 L 12.9 9.5 C 12.9 6.3 11.9 3.4 10 1.4 Z M10 5.45 a1.65 1.65 0 1 1 0 3.3 a1.65 1.65 0 0 1 0 -3.3 Z M10 6.25 a0.85 0.85 0 1 1 0 1.7 a0.85 0.85 0 0 1 0 -1.7 Z"></path><path fill="currentColor" stroke="none" d="M7.1 10.6 C 5.6 11.5 4.6 13.1 4.3 15.0 C 4.25 15.4 4.6 15.7 5.0 15.55 L 7.1 14.7 Z"></path><path fill="currentColor" stroke="none" d="M12.9 10.6 C 14.4 11.5 15.4 13.1 15.7 15.0 C 15.75 15.4 15.4 15.7 15.0 15.55 L 12.9 14.7 Z"></path><path fill="currentColor" stroke="none" d="M10 19.2 C 9.0 18.0 8.55 17.0 8.75 16.0 L 11.25 16.0 C 11.45 17.0 11.0 18.0 10 19.2 Z"></path></g></svg> Teleport)</h4>
-              <p>The <svg class="help-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(42 10 10)"><path fill-rule="evenodd" fill="currentColor" stroke="none" d="M10 1.4 C 8.1 3.4 7.1 6.3 7.1 9.5 L 7.1 14.2 C 7.1 14.75 7.5 15.1 8.05 15.1 L 11.95 15.1 C 12.5 15.1 12.9 14.75 12.9 14.2 L 12.9 9.5 C 12.9 6.3 11.9 3.4 10 1.4 Z M10 5.45 a1.65 1.65 0 1 1 0 3.3 a1.65 1.65 0 0 1 0 -3.3 Z M10 6.25 a0.85 0.85 0 1 1 0 1.7 a0.85 0.85 0 0 1 0 -1.7 Z"></path><path fill="currentColor" stroke="none" d="M7.1 10.6 C 5.6 11.5 4.6 13.1 4.3 15.0 C 4.25 15.4 4.6 15.7 5.0 15.55 L 7.1 14.7 Z"></path><path fill="currentColor" stroke="none" d="M12.9 10.6 C 14.4 11.5 15.4 13.1 15.7 15.0 C 15.75 15.4 15.4 15.7 15.0 15.55 L 12.9 14.7 Z"></path><path fill="currentColor" stroke="none" d="M10 19.2 C 9.0 18.0 8.55 17.0 8.75 16.0 L 11.25 16.0 C 11.45 17.0 11.0 18.0 10 19.2 Z"></path></g></svg> button up top opens the deck: every planet and moon, one tap each. The tab decides what the tap does &mdash; <strong>Teleport</strong> drops you right next to the body, <strong>Autopilot</strong> flies you there (grab the controls and it lets go), and <strong>Observatory</strong> lands you on it. Type to search instead of scrolling.</p>
+              <p>The <svg class="help-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(42 10 10)"><path fill-rule="evenodd" fill="currentColor" stroke="none" d="M10 1.4 C 8.1 3.4 7.1 6.3 7.1 9.5 L 7.1 14.2 C 7.1 14.75 7.5 15.1 8.05 15.1 L 11.95 15.1 C 12.5 15.1 12.9 14.75 12.9 14.2 L 12.9 9.5 C 12.9 6.3 11.9 3.4 10 1.4 Z M10 5.45 a1.65 1.65 0 1 1 0 3.3 a1.65 1.65 0 0 1 0 -3.3 Z M10 6.25 a0.85 0.85 0 1 1 0 1.7 a0.85 0.85 0 0 1 0 -1.7 Z"></path><path fill="currentColor" stroke="none" d="M7.1 10.6 C 5.6 11.5 4.6 13.1 4.3 15.0 C 4.25 15.4 4.6 15.7 5.0 15.55 L 7.1 14.7 Z"></path><path fill="currentColor" stroke="none" d="M12.9 10.6 C 14.4 11.5 15.4 13.1 15.7 15.0 C 15.75 15.4 15.4 15.7 15.0 15.55 L 12.9 14.7 Z"></path><path fill="currentColor" stroke="none" d="M10 19.2 C 9.0 18.0 8.55 17.0 8.75 16.0 L 11.25 16.0 C 11.45 17.0 11.0 18.0 10 19.2 Z"></path></g></svg> button up top opens the deck: every planet and moon, one tap each. The tab decides what the tap does. <strong>Teleport</strong> drops you right next to the body, still flying past it. <span class="help-pointer">Press <kbd>Space</kbd> to hold there</span><span class="help-touch">Tap the time slider's knob to hold there</span>, or tap <strong>&minus;</strong> to slow down. <strong>Autopilot</strong> flies you there (grab the controls and it lets go), and <strong>Observatory</strong> lands you on it. Type to search instead of scrolling.</p>
             </section>
             <section class="help-section">
               <h4>Landing</h4>
@@ -6059,7 +6077,7 @@
 
       <!-- Proximity land button (shown when near a body) -->
       <button class="act-btn" id="planetarium-btn-land" style="display:none" data-glass>
-        Land on <span id="land-body-name"></span>
+        <span class="act-lbl">Land on <span id="land-body-name"></span></span>
       </button>
 
       <!-- Unified bottom bar -->

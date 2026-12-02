@@ -1475,6 +1475,9 @@ export class CompareScene {
   private ghostTex: THREE.Texture | null = null;
   private emptyTex: THREE.Texture; // 1×1 default so the ghost sampler is always bound
   private atmosphere: THREE.Mesh | null = null;
+  // The vessel's outermost drawn radius: the atmosphere ghost's shell when the
+  // container has one, else the glass (the mode frames the phone view to it).
+  private drawnRadius = CONTAINER_R;
 
   // Presentation reveal: the vessel (glass shells + atmosphere halo) is held hidden
   // through the async pair load and eased in only once the pair is fully applied, so
@@ -2206,6 +2209,7 @@ export class CompareScene {
     this.atmosphere.geometry.dispose();
     (this.atmosphere.material as THREE.Material).dispose();
     this.atmosphere = null;
+    this.drawnRadius = CONTAINER_R;
   }
 
   /**
@@ -2270,6 +2274,7 @@ export class CompareScene {
     if (!params) return; // airless bodies (and Sun) get no ghost shell
     this.atmosphere = makeAtmosphereGhost(params);
     this.group.add(this.atmosphere);
+    this.drawnRadius = CONTAINER_R * params.scale;
   }
 
   /**
@@ -3580,6 +3585,12 @@ export class CompareScene {
    *  the renderer's ratio, so retune them to the new value. */
   onResize(): void {
     setStarfieldPixelRatio(this.starfield, this.renderer.getPixelRatio(), this.renderer.getPixelRatio());
+  }
+
+  /** The vessel's outermost drawn radius (studio units): the atmosphere ghost's
+   *  shell when the container has one, else the glass at CONTAINER_R. */
+  vesselDrawnRadius(): number {
+    return this.drawnRadius;
   }
 
   /** The starfield's applied point-size pixel ratio — QA reads this to assert

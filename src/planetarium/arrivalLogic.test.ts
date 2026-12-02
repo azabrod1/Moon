@@ -44,7 +44,9 @@ import {
   passGeometryMinAU,
   estimatePassDurationS,
   scoreApproachLane,
+  scoreApproachLaneDetail,
   LANE_CLEAN_RATIO,
+  LANE_APPROACH_GATE,
   type LaneBody,
   type ArrivalPose,
   MOON_LAND_RANGE_FLOOR_AU,
@@ -1658,6 +1660,184 @@ describe('the wide-net fan — a satellite disc face-on to the sun line', () => 
     const sunDir = inp.targetPos.clone().multiplyScalar(-1).normalize();
     const dropDir = pose.position.clone().sub(inp.targetPos).normalize();
     expect(dropDir.dot(sunDir)).toBeGreaterThan(0.999);
+  });
+});
+
+import { computeBodyState } from '../astronomy/planetary';
+import { computeMoonOffsetEquatorialAU } from '../astronomy/satellites';
+import { LIGHT_SPEED_AU_PER_S } from './planets/planetData';
+
+/** Off-sun angle of a planet drop, in degrees: 0 = the full lit face, 180 =
+ *  the night side. The Sun sits at the origin. */
+function dropOffSunDeg(pose: ArrivalPose, targetPos: THREE.Vector3): number {
+  const sunDir = targetPos.clone().multiplyScalar(-1).normalize();
+  const dropDir = pose.position.clone().sub(targetPos).normalize();
+  return Math.acos(THREE.MathUtils.clamp(dropDir.dot(sunDir), -1, 1)) * RAD2DEG;
+}
+
+/** A small seeded generator, so every seed is the same disc on every run. */
+function seededRandom(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+/** The inputs the app builds for a Travel to `name` at `utcMs`: the real
+ *  ephemeris for the planet, its moons and its pole, the ride on (so no aim
+ *  lead) and the default speed dials. The commanded speed mirrors
+ *  PlanetariumMode.postJumpCommandedAUPerS at the shipped dial defaults
+ *  (1.0 c in cruise, 0.083 c in a system), eased to the system speed by the
+ *  same smoothstep over the planet's system band. */
+function ephemerisPlanetInputs(name: string, utcMs: number): ArrivalInputs {
+  const planet = PLANETARIUM_BODIES.find((b) => b.name === name)!;
+  const state = computeBodyState(planet, utcMs);
+  const targetPos = state.positionAU.clone();
+  const laneBodies: LaneBody[] = [];
+  const off0 = new THREE.Vector3();
+  const off1 = new THREE.Vector3();
+  const VEL_DT_MS = 60_000;
+  for (const m of MOONS) {
+    if (m.parentPlanet !== name) continue;
+    computeMoonOffsetEquatorialAU(m.name, name, utcMs, off0);
+    computeMoonOffsetEquatorialAU(m.name, name, utcMs + VEL_DT_MS, off1);
+    laneBodies.push({
+      pos: off0.clone().add(targetPos),
+      velAUPerS: off1.clone().sub(off0).multiplyScalar(1000 / VEL_DT_MS),
+      governedRadiusAU: renderedMoonRadiusAU(m.radiusAU, planet.radiusAU, MOON_RENDER_ANCHOR_RATIO),
+    });
+  }
+  const ring = RING_CONFIGS[name];
+  const base: ArrivalInputs = {
+    kind: 'planet',
+    targetPos,
+    parentPos: new THREE.Vector3(0, 0, 0),
+    orbitR: targetPos.length(),
+    renderedR: planet.radiusAU,
+    parentCollision: 0,
+    parentClearance: 0,
+    camDist: CAM_DIST_AU,
+    shipClearance: SHIP_CLEARANCE_AU,
+  };
+  const standoff = arrivalStandoffAU(base);
+  const cruise = LIGHT_SPEED_AU_PER_S * 1.0;
+  const system = LIGHT_SPEED_AU_PER_S * 0.083;
+  let factor = 1;
+  if (standoff < planet.systemRadiusAU) {
+    const inner = planet.systemRadiusAU * 0.05;
+    const t = THREE.MathUtils.clamp((standoff - inner) / (planet.systemRadiusAU - inner), 0, 1);
+    factor = t * t * (3 - 2 * t);
+  }
+  return {
+    ...base,
+    targetVelAUPerS: new THREE.Vector3(0, 0, 0),
+    timeRate: 1,
+    commandedAUPerS: system + (cruise - system) * factor,
+    ...(ring
+      ? {
+          ringNormal: new THREE.Vector3(0, 1, 0).applyQuaternion(state.orientationQuaternion).normalize(),
+          ringInnerAU: planet.radiusAU * ring.innerFactor,
+          ringOuterAU: planet.radiusAU * ring.outerFactor,
+        }
+      : {}),
+    laneBodies,
+  };
+}
+
+describe('the planet drop stays on the lit side', () => {
+  // A satellite system packed inside the pass (Neptune's Naiad to Proteus,
+  // Uranus's Cordelia to Puck) leaves no lane fully clean: every pass goes
+  // through perigee among them. The drop must still come in over the lit
+  // half, and on an approach no moon brakes.
+  it('a moonlet disc inside the pass never pushes the drop past 90° off-sun (50 seeds)', () => {
+    const planet = PLANETARIUM_BODIES.find((b) => b.name === 'Neptune')!;
+    const R = planet.radiusAU;
+    // Neptune's GM in km³/s², for the moonlets' circular speeds.
+    const GM_KM3_S2 = 6.8365e6;
+    const base = planetInputs('Neptune');
+    const normal = base.ringNormal!.clone().normalize();
+    const b1 = new THREE.Vector3(1, 0, 0).addScaledVector(normal, -normal.x).normalize();
+    const b2 = new THREE.Vector3().crossVectors(normal, b1).normalize();
+    const night: { seed: number; offSunDeg: number }[] = [];
+    for (let seed = 1; seed <= 50; seed++) {
+      const rnd = seededRandom(seed);
+      const count = 8 + Math.floor(rnd() * 5);
+      const laneBodies: LaneBody[] = [];
+      for (let i = 0; i < count; i++) {
+        const orbitAU = (1.9 + rnd() * 2.9) * R;
+        const phase = rnd() * Math.PI * 2;
+        const trueRadiusKm = 30 + rnd() * 180;
+        const radial = b1.clone().multiplyScalar(Math.cos(phase))
+          .addScaledVector(b2, Math.sin(phase));
+        const speedAUPerS = Math.sqrt(GM_KM3_S2 / (orbitAU * KM_PER_AU)) / KM_PER_AU;
+        laneBodies.push({
+          pos: base.targetPos.clone().addScaledVector(radial, orbitAU),
+          velAUPerS: new THREE.Vector3().crossVectors(normal, radial).multiplyScalar(speedAUPerS),
+          governedRadiusAU: renderedMoonRadiusAU(trueRadiusKm / KM_PER_AU, R, MOON_RENDER_ANCHOR_RATIO),
+        });
+      }
+      const inp: ArrivalInputs = {
+        ...base, laneBodies, commandedAUPerS: 25_000 / KM_PER_AU, timeRate: 1,
+      };
+      const offSunDeg = dropOffSunDeg(arrivalPose(inp), inp.targetPos);
+      if (offSunDeg > 90 + 1e-6) night.push({ seed, offSunDeg: Math.round(offSunDeg * 10) / 10 });
+    }
+    expect(night).toEqual([]);
+  });
+
+  it('Neptune at 2026-12-01T12:00Z drops lit, on an approach no moon brakes', () => {
+    // The epoch the flight QA flew: no lane is clean, and the best whole-run
+    // lane was a night-side crescent whose approach Galatea braked.
+    const inp = ephemerisPlanetInputs('Neptune', Date.UTC(2026, 11, 1, 12));
+    const pose = arrivalPose(inp);
+    expect(dropOffSunDeg(pose, inp.targetPos)).toBeLessThanOrEqual(90 + 1e-6);
+    const detail = scoreApproachLaneDetail(
+      pose.position, pose.aimPoint, inp.targetPos, inp.renderedR,
+      inp.laneBodies!, inp.commandedAUPerS!, inp.timeRate!, inp.renderedR * 4,
+    );
+    expect(detail.approach).toBeGreaterThanOrEqual(LANE_APPROACH_GATE);
+  });
+
+  it('a moon past perigee dents the whole-run lane but not the approach; one at 4 R in dents both', () => {
+    const inp = planetInputs('Neptune');
+    const R = inp.renderedR;
+    const commanded = 25_000 / KM_PER_AU;
+    const pose = arrivalPose(inp);
+    const u = pose.aimPoint.clone().sub(pose.position).normalize();
+    const perigeeAlong = inp.targetPos.clone().sub(pose.position).dot(u);
+    const perigee = pose.position.clone().addScaledVector(u, perigeeAlong);
+    const missR = perigee.distanceTo(inp.targetPos) / R;
+    // Sideways off the ray, away from the planet, so neither moon sits
+    // exactly on the line.
+    const side = perigee.clone().sub(inp.targetPos).normalize();
+    const moonlet = (pos: THREE.Vector3): LaneBody => ({
+      pos: pos.addScaledVector(side, 0.3 * R),
+      velAUPerS: new THREE.Vector3(0, 0, 0),
+      governedRadiusAU: 450 / KM_PER_AU,
+    });
+    const detail = (body: LaneBody) => scoreApproachLaneDetail(
+      pose.position, pose.aimPoint, inp.targetPos, R, [body], commanded, 1, R * 4,
+    );
+
+    // Two radii past perigee, on the way out.
+    const exitMoon = moonlet(perigee.clone().addScaledVector(u, 2 * R));
+    const exit = detail(exitMoon);
+    expect(exit.lane).toBeLessThan(LANE_CLEAN_RATIO);
+    expect(exit.approach).toBe(1);
+
+    // Where the ship is still 4 R from the planet's centre, coming in.
+    const inMoon = moonlet(perigee.clone().addScaledVector(u, -Math.sqrt(16 - missR * missR) * R));
+    const approach = detail(inMoon);
+    expect(approach.lane).toBeLessThan(LANE_CLEAN_RATIO);
+    expect(approach.approach).toBeLessThan(LANE_APPROACH_GATE);
+
+    // The plain scorer is the whole-run lane of the detailed one.
+    for (const body of [exitMoon, inMoon]) {
+      expect(scoreApproachLane(
+        pose.position, pose.aimPoint, inp.targetPos, R, [body], commanded, 1, R * 4,
+      )).toBe(detail(body).lane);
+    }
   });
 });
 

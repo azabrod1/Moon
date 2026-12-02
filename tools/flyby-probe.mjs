@@ -2,7 +2,8 @@
 // the REAL map-Travel funnel per target, records the authored pose from
 // __moon.arrivalPose() and a 100 ms trace of distance + speed + governor
 // owner, then asserts the arrival contract:
-//   drop at the authored standoff (planets ~8.8 radii), a pass at the
+//   drop at the authored standoff (planets ~8.8 radii, on the lit half:
+//   at most 90° off the sunward radial), a pass at the
 //   authored impact parameter — 1.8 rendered radii, or the hull clearance
 //   floor or one camera boom where either is wider, which is the moonlet
 //   case — never a graze, never inside the camera's own trail, no foreign
@@ -36,6 +37,12 @@ const ALL = [
   // pole-on geometry the candidate fan must rotate away from.
   { key: 'uranus-2030', name: 'Uranus', ms: 60_000, epochMs: Date.UTC(2030, 9, 1) },
   { key: 'neptune', name: 'Neptune', ms: 60_000 },
+  // Two epochs where no lane in the fan is clean: the inner moons sit where
+  // every pass goes. The best whole-run lane here was a night-side crescent
+  // whose approach a moon braked (Galatea at Neptune), so these pin the lit
+  // drop and the unbraked approach together.
+  { key: 'neptune-2026-12', name: 'Neptune', ms: 60_000, epochMs: Date.UTC(2026, 11, 1, 12) },
+  { key: 'uranus-2027-08', name: 'Uranus', ms: 60_000, epochMs: Date.UTC(2027, 7, 1) },
   { key: 'pluto', name: 'Pluto', ms: 45_000 },
   { key: 'io', name: 'Io', ms: 30_000, parent: 'Jupiter' },
   { key: 'ganymede', name: 'Ganymede', ms: 30_000, parent: 'Jupiter' },
@@ -73,7 +80,8 @@ const browser = await chromium.launch({
   args: ['--use-gl=angle', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'],
 });
 
-for (const T of TARGETS) {
+for (const [index, T] of TARGETS.entries()) {
+  console.log(`[flyby] ${T.key} (${index + 1}/${TARGETS.length})`);
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await context.addInitScript(() => {
     try {
@@ -137,7 +145,11 @@ for (const T of TARGETS) {
     return window.__moon.mapCommit('travel');
   }, T.name);
 
-  await page.waitForTimeout(T.ms);
+  // Waited out in slices so a long battery keeps printing while it flies.
+  for (let flown = 0; flown < T.ms; flown += 30_000) {
+    await page.waitForTimeout(Math.min(30_000, T.ms - flown));
+    if (flown + 30_000 < T.ms) console.log(`[flyby] ${T.key} flying, ${(flown + 30_000) / 1000} of ${T.ms / 1000} s`);
+  }
   const trace = await page.evaluate(() => {
     clearInterval(window.__traceTimer);
     return window.__trace;
@@ -169,6 +181,15 @@ for (const T of TARGETS) {
   if (!T.parent) {
     const ratio = pose.standoffAU / R;
     note(T.key, ratio > 8.5 && ratio < 9.2, 'planet standoff ~8.8 radii', ratio.toFixed(3));
+    // The drop's phase (Sun–planet–drop; the pose is heliocentric, so the Sun
+    // is the origin) never passes a right angle: the destination arrives at
+    // least half lit, never as a black disc. The slack is float noise on a
+    // drop that sits exactly at 90°.
+    const toDrop = sub(pos, body);
+    const cosPhase = -dot(toDrop, body) / (len(toDrop) * len(body));
+    const phaseDeg = Math.acos(Math.max(-1, Math.min(1, cosPhase))) * 180 / Math.PI;
+    note(T.key, phaseDeg <= 90 + 1e-6, 'planet drop at most 90° off-sun (lit half)',
+      `${phaseDeg.toFixed(1)}°`);
   }
   // Authored b comes straight off the pose record (the aim point includes
   // the one-shot lead, so re-deriving from the jump-time center is off by

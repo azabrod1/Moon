@@ -7,9 +7,11 @@
 //   authored impact parameter — 1.8 rendered radii, or the hull clearance
 //   floor or one camera boom where either is wider, which is the moonlet
 //   case — never a graze, never inside the camera's own trail, no foreign
-//   body BINDING the speed cap on the approach (the Deimos signature), and
-//   a completed departure. No arrival parks: the smallest moons in the
-//   catalogue fly the same pass as the Moon.
+//   body BINDING the speed cap on the approach (the Deimos signature), a
+//   completed departure, and for planets no long crawl after the pass (at
+//   most 6 s below 0.8 of the target's own pacing in the 15 s after
+//   perigee). No arrival parks: the smallest moons in the catalogue fly the
+//   same pass as the Moon.
 // The clock is PINNED per scenario: incidental-moon encounters are epoch
 // lottery, so a drifting epoch would make failures unreproducible.
 //
@@ -43,6 +45,13 @@ const ALL = [
   // drop and the unbraked approach together.
   { key: 'neptune-2026-12', name: 'Neptune', ms: 60_000, epochMs: Date.UTC(2026, 11, 1, 12) },
   { key: 'uranus-2027-08', name: 'Uranus', ms: 60_000, epochMs: Date.UTC(2027, 7, 1) },
+  // Three epochs where no lane is clean and ranking the unbraked lanes by
+  // their whole-run score shipped a lit approach that crawls away after the
+  // pass: 7 to 13 s below 0.8 of the pacing, past Juliet and Puck to Miranda
+  // at Uranus and past Thalassa to Proteus at Neptune. These pin the exit.
+  { key: 'uranus-2028-01', name: 'Uranus', ms: 60_000, epochMs: Date.parse('2028-01-12T22:08:09.772Z') },
+  { key: 'uranus-2029-06', name: 'Uranus', ms: 60_000, epochMs: Date.parse('2029-06-17T04:02:30.840Z') },
+  { key: 'neptune-2027-09', name: 'Neptune', ms: 60_000, epochMs: Date.parse('2027-09-08T21:55:20.015Z') },
   { key: 'pluto', name: 'Pluto', ms: 45_000 },
   { key: 'io', name: 'Io', ms: 30_000, parent: 'Jupiter' },
   { key: 'ganymede', name: 'Ganymede', ms: 30_000, parent: 'Jupiter' },
@@ -59,6 +68,14 @@ const only = process.argv[2] ? process.argv[2].split(',') : null;
 const TARGETS = only ? ALL.filter((t) => only.includes(t.key)) : ALL;
 
 const IMPACT_RADII = 1.8;
+// The exit contract, planets only: from perigee to EXIT_WINDOW_S after it,
+// the ship may spend at most EXIT_CRAWL_MAX_S below EXIT_BRAKED_SHARE of the
+// target's own pacing. A Uranus pass crawling past its moonlets for 10 s
+// while the camera looks back at a crescent is what this catches; a moon's
+// pass is left out, because after perigee its parent owns the cap by right.
+const EXIT_WINDOW_S = 15;
+const EXIT_CRAWL_MAX_S = 6;
+const EXIT_BRAKED_SHARE = 0.8;
 const failures = [];
 const note = (target, ok, label, detail) => {
   const line = `${ok ? '  ok ' : 'FAIL '} ${target.padEnd(12)} ${label}${detail ? `  (${detail})` : ''}`;
@@ -102,6 +119,7 @@ for (const [index, T] of TARGETS.entries()) {
     undefined,
     { timeout: 120_000 },
   );
+  console.log(`[flyby] ${T.key} booted`);
 
   // First-run help card silently blocks openMap().
   for (let i = 0; i < 3; i++) {
@@ -122,18 +140,56 @@ for (const [index, T] of TARGETS.entries()) {
   await page.waitForTimeout(1500);
   const picked = await page.evaluate((n) => window.__moon.mapPick(n), T.name);
   await page.waitForTimeout(600);
-  const committed = await page.evaluate((n) => {
+  // The pacing a planet pass would fly with no other body near, for the exit
+  // contract: min(commanded, governedSpeedCap(height, R, approach cosine)),
+  // the app's own governor law, with the approach cosine read off the flown
+  // direction and the commanded speed the throttle's own system blend
+  // (systemSpeedFactor) at a fresh profile's dials (cruise 1.0 c, system
+  // 0.083 c). The HUD speed held against it is what the user flew.
+  if (!T.parent) {
+    await page.evaluate(async () => {
+      window.__arr = await import('/src/planetarium/arrivalLogic.ts');
+      window.__thr = await import('/src/planetarium/throttlePolicy.ts');
+      window.__pd = await import('/src/planetarium/planets/planetData.ts');
+    });
+  }
+  const committed = await page.evaluate(({ n, planet }) => {
     window.__trace = [];
     const t0 = performance.now();
+    const KM = 149597870.7;
+    const P = planet ? window.__pd.PLANETARIUM_BODIES.find((b) => b.name === n) : null;
+    let prevRel = null;
     window.__traceTimer = setInterval(() => {
       const p = window.__moon.probe(n);
       const o = window.__moon.governorOwner();
+      let paceKmS = null;
+      if (P && p && p.bodyAbs && p.playerAbs) {
+        const rel = [p.playerAbs.x - p.bodyAbs.x, p.playerAbs.y - p.bodyAbs.y, p.playerAbs.z - p.bodyAbs.z];
+        const dist = Math.hypot(...rel);
+        if (prevRel) {
+          const d = [rel[0] - prevRel[0], rel[1] - prevRel[1], rel[2] - prevRel[2]];
+          const dl = Math.hypot(...d);
+          if (dl > 0) {
+            const cos = -(rel[0] * d[0] + rel[1] * d[1] + rel[2] * d[2]) / (dist * dl);
+            const A = window.__arr;
+            const c = window.__pd.LIGHT_SPEED_AU_PER_S;
+            const f = window.__thr.systemSpeedFactor(p.playerAbs.x, p.playerAbs.y, p.playerAbs.z,
+              [{ name: n, systemRadiusAU: P.systemRadiusAU }], new Map([[n, p.bodyAbs]])).factor;
+            const commanded = c * 0.083 + (c - c * 0.083) * f;
+            const cap = A.governedSpeedCap(dist - p.radiusAU, p.radiusAU, cos,
+              A.BODY_APPROACH_K_PER_S, A.BODY_APPROACH_V_MIN_AU_S);
+            paceKmS = Math.min(commanded, cap) * KM;
+          }
+        }
+        prevRel = rel;
+      }
       window.__trace.push({
         t: (performance.now() - t0) / 1000,
         dist: p && p.distToBodyAU,
         moving: p && p.moving,
         owner: o && o.name,
         binding: !!(o && o.binding),
+        paceKmS,
         speedKmS: (() => {
           const m = /([\d,]+) km\/s/.exec(
             (document.getElementById('stat-speed') || {}).textContent ?? '',
@@ -143,7 +199,7 @@ for (const [index, T] of TARGETS.entries()) {
       });
     }, 100);
     return window.__moon.mapCommit('travel');
-  }, T.name);
+  }, { n: T.name, planet: !T.parent });
 
   // Waited out in slices so a long battery keeps printing while it flies.
   for (let flown = 0; flown < T.ms; flown += 30_000) {
@@ -286,6 +342,33 @@ for (const [index, T] of TARGETS.entries()) {
   const last = samples[samples.length - 1];
   note(T.key, perigeeIdx < samples.length - 5 && last.dist > perigee * 2,
     'pass completes and departs', `final ${(last.dist / R).toFixed(1)} R`);
+
+  // The exit: no long crawl after the pass. Seconds are summed between
+  // samples, as flown.
+  if (!T.parent) {
+    const tPeri = samples[perigeeIdx].t;
+    const win = samples.filter((s, i) => i >= perigeeIdx && s.t <= tPeri + EXIT_WINDOW_S &&
+      Number.isFinite(s.speedKmS) && Number.isFinite(s.paceKmS) && s.paceKmS > 0);
+    let crawlS = 0;
+    let minRatio = 1;
+    const owners = {};
+    for (let i = 1; i < win.length; i++) {
+      const s = win[i];
+      minRatio = Math.min(minRatio, s.speedKmS / s.paceKmS);
+      if (s.speedKmS < EXIT_BRAKED_SHARE * s.paceKmS) {
+        const dt = s.t - win[i - 1].t;
+        crawlS += dt;
+        if (s.binding && s.owner && s.owner !== T.name) owners[s.owner] = (owners[s.owner] ?? 0) + dt;
+      }
+    }
+    const covered = last.t >= tPeri + EXIT_WINDOW_S && win.length > EXIT_WINDOW_S * 5;
+    const who = Object.entries(owners).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(', ');
+    note(T.key, covered && crawlS <= EXIT_CRAWL_MAX_S,
+      `at most ${EXIT_CRAWL_MAX_S} s below ${EXIT_BRAKED_SHARE} of pace in the ${EXIT_WINDOW_S} s after perigee`,
+      covered
+        ? `${crawlS.toFixed(1)} s, min ${minRatio.toFixed(2)}${who ? `; ${who}` : ''}`
+        : `trace covers ${(last.t - tPeri).toFixed(1)} s after perigee, ${win.length} paced samples`);
+  }
 }
 
 await browser.close();

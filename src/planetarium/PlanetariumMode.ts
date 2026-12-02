@@ -25,7 +25,7 @@ import {
 import type { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { PlayerShip, type ShipOverride, type ShipProfile } from './PlayerShip';
 import { hazeCacheGpuBytes, sessionHazeCacheWarmup, type HazeCacheSubject } from '../app/hazeCache';
-import { PlanetLabels, pickBodyAtPointer, type PickCandidate } from './PlanetLabels';
+import { PlanetLabels, pickBodyAtPointer, type ForegroundSphere, type PickCandidate } from './PlanetLabels';
 import { PlanetariumStore, POSITION_MODEL, createDefaultPlanetariumState, type PlanetariumState, type LandedTarget, type LabelDistancesMode, type RideAnchor } from './PlanetariumStore';
 import { anchoredShipPositionAU, migrateLegacyJourney, rideAnchorFor } from './saveAnchor';
 import { solarExposureTarget } from './solarExposure';
@@ -635,6 +635,8 @@ const REWARM_MUTE_MAX_MS = 15_000;
 
 /** How long ☰ New Journey waits for its second press before it disarms. */
 const NEW_JOURNEY_ARM_MS = 3000;
+/** The occluders before any label pass has collected them: none. */
+const NO_FOREGROUND_SPHERES: readonly ForegroundSphere[] = [];
 
 /** The ☰ Label distances row's value. A pointer reveals a label's distance
  *  line by hovering it, a finger by tapping it; the two are told apart by the
@@ -5900,12 +5902,14 @@ export class PlanetariumMode {
       this.runBodyLabelPipeline(undefined, this.isMarkerBehindShip);
     }
 
-    // Update constellation labels
+    // Update constellation labels, hidden behind the bodies the pipeline
+    // above just collected.
     if (this.constellations && this.showConstellations && !mapOpen && willDraw) {
       this.constellations.updateLabels(
         this.camera,
         this.renderer.domElement.clientWidth,
         this.renderer.domElement.clientHeight,
+        this.planetLabels?.foregroundSpheres ?? NO_FOREGROUND_SPHERES,
       );
     }
 
@@ -6860,12 +6864,18 @@ export class PlanetariumMode {
    * moon labels, no reveal. Everything else in the layer stays hidden, as it
    * has been since the surface view hid it: a name printed on a disc there
    * covers the very thing the view is for.
+   *
+   * The occluder spheres are collected here too while constellations are on,
+   * even with the layer down: the constellation names are hidden behind
+   * the bodies by them.
    */
   private renderSurfacePlanetLabels(): void {
     const labels = this.planetLabels;
+    if (!labels || !this.solarSystem) return;
     // The container's display is syncWorldLabelContainers' alone; this pass
     // only places names, and none while the layer is down.
-    if (!labels || !this.solarSystem || this.planetLabelsContainerEl?.style.display === 'none') return;
+    const layerShown = this.planetLabelsContainerEl?.style.display !== 'none';
+    if (!layerShown && !(this.showConstellations && this.constellations)) return;
     const scenePositions = this.ensurePickScenePositions();
     for (const planet of this.solarSystem.planets) {
       const slot = scenePositions.get(planet.data.name)!;
@@ -6875,6 +6885,7 @@ export class PlanetariumMode {
     }
     labels.collectForegroundSpheres(scenePositions, this.renderer, this.scenePixelRatio());
     this.collectDynamicOccluders();
+    if (!layerShown) return;
     labels.renderLabels(scenePositions, this.labelPlayerOrigin, this.renderer, {
       showMarkers: false,
       showLabels: true,
@@ -8170,7 +8181,11 @@ export class PlanetariumMode {
     // touch reveal still counting down. Everything else keeps the steady-state
     // cost at zero.
     const pickerWanted = !blocked && (this.hoverEligible || touchActive || gestureActive || this.hasPendingTap);
-    const runOccluders = this.showBodyLabels || this.showBodyMarkers || this.revealedBody !== null || pickerWanted;
+    // The constellation names are hidden behind bodies by these same
+    // spheres, so they keep the collection running with every label off.
+    const constellationNames = this.showConstellations && this.constellations !== null;
+    const runOccluders = this.showBodyLabels || this.showBodyMarkers || this.revealedBody !== null || pickerWanted
+      || constellationNames;
 
     if (runOccluders) {
       const scenePositions = this.ensurePickScenePositions();
@@ -11054,7 +11069,7 @@ export class PlanetariumMode {
       // Mark a visit once inside the 10x-radius or collision interaction shell.
       if (dist < visitDist && !this.player.visitedPlanets.has(planet.data.name)) {
         this.player.visitedPlanets.add(planet.data.name);
-        this.notification.show(`Arrived at ${planet.data.name}! ${planet.data.description}`);
+        this.notification.show(`Arrived at ${bodyDisplayName(planet.data.name)}! ${planet.data.description}`);
       }
     }
   }
@@ -17822,6 +17837,11 @@ export class PlanetariumMode {
     if (this.isMissionActive()) return;
     const destination = this.getMoonJumpDestination(moon);
     if (!destination) return;
+    // A jump to a moon is a visit to its planet's system, counted here and
+    // silently: the planet's own first-visit toast fires inside ten planet
+    // radii, where many moons orbit (Io, Europa, Phobos, Rhea), and would
+    // replace "Jumped to" with the planet's name the moment the ship lands.
+    this.player.visitedPlanets.add(moon.parentPlanet);
     this.applyJumpDestination(destination, moon.name, options.notify !== false);
     // The engage-gated tracking look (cruiseAim.ts): weight is EXACTLY zero
     // at this arrival distance, so the teleport arrives in the settled chase
@@ -23567,12 +23587,17 @@ export class PlanetariumMode {
     // The spot picker's pin, after the orbit camera's final pose.
     this.updateSitePicker();
 
-    // Update constellation labels while landed
+    // Update constellation labels while landed, hidden behind the bodies
+    // and under a site's horizon. The orbit view's spheres come from the
+    // pipeline above; the surface view's from its own label pass, which runs
+    // after the surface camera re-pins, so these read the ones it collected
+    // last frame, from the pose the camera still holds here.
     if (this.constellations && this.showConstellations && !mapOpen && willDraw) {
       this.constellations.updateLabels(
         this.camera,
         this.renderer.domElement.clientWidth,
         this.renderer.domElement.clientHeight,
+        this.planetLabels?.foregroundSpheres ?? NO_FOREGROUND_SPHERES,
         this.surfaceSiteStanding ? this.siteBelowHorizon : undefined,
       );
     }

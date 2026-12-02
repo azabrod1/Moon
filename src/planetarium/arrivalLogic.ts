@@ -13,12 +13,12 @@
  * their aim helpers but not their candidate search — the planet path fans
  * azimuth and elevation around the sun line, never past a right angle off
  * it, filters the fan against the rings, and where no lane is clean ships
- * one whose approach no moon brakes; the moon path tries the sun side and
- * falls back to the outward radial. Unifying the two searches would reorder
- * the candidates, which is a different pose, so the law is what is shared
- * and the search is not. Plus the legacy "postcard" framing kept verbatim
- * for authored scenes (tutorial, historic journeys, the dev screenshot
- * bridge).
+ * one whose approach no moon brakes, the most lit of those that crawl least
+ * once the pass is over; the moon path tries the sun side and falls back to
+ * the outward radial. Unifying the two searches would reorder the
+ * candidates, which is a different pose, so the law is what is shared and
+ * the search is not. Plus the legacy "postcard" framing kept verbatim for
+ * authored scenes (tutorial, historic journeys, the dev screenshot bridge).
  * Alongside them, the shell-contact park and the moving-body speed credit
  * make flying into a body's keep-out shell a stop rather than a reversal or
  * a trap: the heading is never touched, a ship thrusting into the shell
@@ -956,6 +956,26 @@ export const LANE_APPROACH_GATE = 0.85;
 const APPROACH_WINDOW_INNER_RADII = 2.5;
 const APPROACH_WINDOW_OUTER_SHARE = 0.8;
 
+/** Below this share of the target's own pacing the ship counts as braked:
+ *  flyby-probe's contract (a moon holding the ship under 0.8 surges it on
+ *  release). */
+const LANE_BRAKED_SHARE = 0.8;
+
+/** How far past perigee the braked exit follows a pass, in target radii
+ *  above the surface. The lane score stops at LANE_EXIT_DIST_RADII, 5 radii
+ *  from the centre, right where the outer moonlets orbit (Proteus 4.75
+ *  radii from Neptune's centre, Miranda 5.1 from Uranus's): a ship one of
+ *  them slows is still crawling when the lane score stops reading, and a
+ *  slowed ship meets the next moon later. 10 radii clears them. */
+export const BRAKED_EXIT_DIST_RADII = 10;
+
+/** Where no lane is clean, every candidate whose braked exit is within this
+ *  many seconds of the shortest counts as short, and the most lit of them
+ *  ships. Without the band a lit lane loses to one far round the planet to
+ *  save a fifth of a second of crawl: at Neptune on 2026-12-01 the shortest
+ *  exit sat 90° off the sunward radial, 0.2 s ahead of a lane at 31.6°. */
+export const LANE_EXIT_BAND_S = 0.5;
+
 /** A planet drop never sits more than this far off the sunward radial, so
  *  the destination arrives at least half lit. A drop past it comes in over
  *  the night side: the user flies the whole approach toward a black disc
@@ -1175,6 +1195,67 @@ function rayClearsRingSheet(
   return crossRadius < ringInnerAU * 0.95 || crossRadius > ringOuterAU * 1.05;
 }
 
+/** A planet-fan candidate that survived the ring filter with a dirty lane. */
+interface DirtyLane {
+  position: THREE.Vector3;
+  aimPoint: THREE.Vector3;
+  /** Off-sun angle of the drop, radians. */
+  cost: number;
+  lane: number;
+  approach: number;
+}
+
+/** Off-sun angles closer than this are equal: mirror-image candidates
+ *  (±azimuth) share one up to rounding, and fan order decides between them. */
+const DROP_COST_TIE_RAD = 1e-12;
+
+/**
+ * The planet fan's fallback when no lane is clean, over the dirty survivors
+ * of both nets in fan order (narrow net first, each net by off-sun angle).
+ *
+ * Candidates whose approach no moon brakes (approach ≥ LANE_APPROACH_GATE)
+ * outrank the rest. Among them, each pass is flown braked to
+ * BRAKED_EXIT_DIST_RADII (brakedExitSeconds), and the most lit candidate
+ * whose crawl is within LANE_EXIT_BAND_S of the shortest ships; equal
+ * off-sun angles keep fan order. A run that never got out ranks last, and
+ * if none did, they tie and the most lit ships. The whole-run lane score
+ * cannot rank these: it is the single worst moment of a run cut at
+ * LANE_EXIT_DIST_RADII and flown at the unbraked pace, so it neither sees a
+ * moon past that horizon nor how long a slowed ship lingers. Ranked on it,
+ * a Uranus arrival on 2028-01-12 shipped a lane that crawls for about 13 s
+ * after the pass, where a lit lane crawls for about 4 s.
+ *
+ * If no candidate passes the gate, the best whole-run lane ships, ties
+ * keeping fan order: within a net the more lit, and the narrow net ahead of
+ * the wide one.
+ */
+function pickDirtyLane(inp: ArrivalInputs, dirty: readonly DirtyLane[]): DirtyLane | null {
+  if (dirty.length === 0) return null;
+  const gated = dirty.filter((c) => c.approach >= LANE_APPROACH_GATE);
+  if (gated.length === 0) {
+    return dirty.reduce((best, c) => (c.lane > best.lane ? c : best));
+  }
+  const exits = gated.map((c) => brakedExitSeconds(
+    c.position,
+    c.aimPoint,
+    inp.targetPos,
+    inp.renderedR,
+    inp.laneBodies ?? [],
+    inp.commandedAUPerS ?? Infinity,
+    inp.timeRate ?? 1,
+    BRAKED_EXIT_DIST_RADII * inp.renderedR,
+  ));
+  // Exits are whole steps of the simulation; the slack only absorbs the
+  // rounding in summing them. An all-Infinity set passes the test whole.
+  const shortest = Math.min(...exits);
+  let pick: DirtyLane | null = null;
+  for (let i = 0; i < gated.length; i++) {
+    if (exits[i] > shortest + LANE_EXIT_BAND_S + 1e-9) continue;
+    if (!pick || gated[i].cost < pick.cost - DROP_COST_TIE_RAD) pick = gated[i];
+  }
+  return pick;
+}
+
 /**
  * The planets' drive-by: candidate drop directions fan off the sunward
  * radial (lit face first), each staged with the flyover composition —
@@ -1188,17 +1269,15 @@ function rayClearsRingSheet(
  * off the sun line instead). No candidate sits past
  * PLANET_DROP_MAX_OFF_SUN_DEG, in either net. Among survivors the first
  * lane-clean candidate (score ≥ LANE_CLEAN_RATIO against the target's
- * satellites) wins. If none is clean, the fallback ranks on two keys: first
- * an approach no moon brakes (approach ≥ LANE_APPROACH_GATE), then the
- * better whole-run lane, ties keeping the more lit candidate. A satellite
- * system packed inside the pass (Neptune's and Uranus's inner moons sit
- * where every perigee goes) leaves no lane clean, and the whole-run score
- * alone would trade a braked approach for a cleaner exit; the gate spends
- * the exit leg instead, because the approach is the part the user watches.
- * If the ring filter rejects the whole fan (unreachable for the catalog's
- * tilts), the candidate with the most ring-plane altitude ships, and with
- * no candidate at all the plain sunward flyover ships rather than failing
- * the jump.
+ * satellites) wins. A satellite system packed inside the pass (Neptune's
+ * and Uranus's inner moons sit where every perigee goes) leaves no lane
+ * clean, and then pickDirtyLane decides, over both nets: an approach no moon
+ * brakes first, because the approach is the part the user watches; then,
+ * among those, the most lit of the passes that crawl least once the
+ * approach is over. If the ring filter rejects the whole fan (unreachable
+ * for the catalog's tilts), the candidate with the most ring-plane altitude
+ * ships, and with no candidate at all the plain sunward flyover ships
+ * rather than failing the jump.
  */
 function planetFlybyPose(inp: ArrivalInputs): ArrivalPose {
   const { targetPos, renderedR } = inp;
@@ -1232,12 +1311,8 @@ function planetFlybyPose(inp: ArrivalInputs): ArrivalPose {
     return out;
   };
 
-  // The dirty-lane fallback, shared by both nets: a candidate whose approach
-  // passes the gate outranks one whose approach does not, and the whole-run
-  // lane decides within each class.
-  let best: ArrivalPose | null = null;
-  let bestLane = -1;
-  let bestGated = false;
+  // Every dirty survivor of both nets, in fan order, for pickDirtyLane.
+  const dirty: DirtyLane[] = [];
   // Fail-closed datum for the (unreachable-in-catalog) case where the ring
   // filter rejects the WHOLE fan: the least-bad candidate is the one whose
   // pass keeps the most ring-plane altitude — never the unvalidated
@@ -1266,12 +1341,7 @@ function planetFlybyPose(inp: ArrivalInputs): ArrivalPose {
         ? poseLaneDetail(inp, position, aimPoint)
         : { lane: 1, approach: 1 };
       if (lane >= LANE_CLEAN_RATIO) return flybyPose(inp, position, aimPoint);
-      const gated = approach >= LANE_APPROACH_GATE;
-      if ((gated && !bestGated) || (gated === bestGated && lane > bestLane)) {
-        bestLane = lane;
-        bestGated = gated;
-        best = flybyPose(inp, position, aimPoint);
-      }
+      dirty.push({ position, aimPoint, cost: cand.cost, lane, approach });
     }
     return null;
   };
@@ -1285,7 +1355,8 @@ function planetFlybyPose(inp: ArrivalInputs): ArrivalPose {
     buildCandidates(PLANET_DROP_WIDE_AZ_DEG, PLANET_DROP_WIDE_EL_DEG),
   );
   if (wideClean) return wideClean;
-  if (best) return best;
+  const fallback = pickDirtyLane(inp, dirty);
+  if (fallback) return flybyPose(inp, fallback.position, fallback.aimPoint);
   if (bestRejected) return bestRejected;
   const position = targetPos.clone().addScaledVector(sunDir, dist);
   return flybyPose(inp, position, planetFlybyAim(inp, position));
@@ -1414,6 +1485,29 @@ export function scoreApproachLane(
   ).lane;
 }
 
+/** Time step of the lane simulations. */
+const LANE_SIM_STEP_S = 0.2;
+
+/** Step budget of a lane simulation, derived from the pass itself: twice the
+ *  estimated glide down to perigee plus a minute of slack, plus `exitLegS`
+ *  for a run followed further out than the lane score's, at least 2 minutes
+ *  and at most 20 of flight. A slow dial's pass outruns the cap, and a run
+ *  that truncates is scored fail-closed by its caller. */
+function laneSimMaxSteps(
+  surfaceDist0AU: number,
+  targetSurfaceRadiusAU: number,
+  commandedAUPerS: number,
+  exitLegS: number,
+): number {
+  const estimateS = estimatePassDurationS(
+    surfaceDist0AU, targetSurfaceRadiusAU * 0.5, commandedAUPerS,
+  );
+  return Math.min(
+    Math.max(Math.ceil((estimateS * 2 + exitLegS + 60) / LANE_SIM_STEP_S), 600),
+    6000,
+  );
+}
+
 /** One lane simulation, read two ways. */
 export interface LaneDetail {
   /** The whole-run lane score: what scoreApproachLane returns. */
@@ -1425,7 +1519,9 @@ export interface LaneDetail {
    *  2.5 target radii from the centre). 1 when no lane body binds there.
    *  Unlike the lane, it ignores perigee and the exit leg, and it compares
    *  against the target's own law rather than the dialed pacing: the test
-   *  LANE_APPROACH_GATE applies. */
+   *  LANE_APPROACH_GATE applies. Unlike the lane it is NOT fail-closed: a
+   *  run that truncates (a slow dial) reads only the steps it simulated, so
+   *  a window it never reached reads 1. */
   approach: number;
 }
 
@@ -1451,19 +1547,13 @@ export function scoreApproachLaneDetail(
     : Infinity;
   const k = BODY_APPROACH_K_PER_S;
 
-  // Horizon derived from the pass itself (estimate + exit + slack) so a
-  // slow dial can't outlive a fixed cap; a run that would still truncate is
-  // scored FAIL-CLOSED (a truncated simulation proves nothing clean).
-  const DT_S = 0.2;
+  // Horizon derived from the pass itself so a slow dial can't outlive a
+  // fixed cap; a run that would still truncate is scored FAIL-CLOSED (a
+  // truncated simulation proves nothing clean).
+  const DT_S = LANE_SIM_STEP_S;
   const dropDist = dropPos.distanceTo(targetPos);
   const surfaceDist0 = dropDist - targetSurfaceRadiusAU;
-  const estimateS = estimatePassDurationS(
-    surfaceDist0, targetSurfaceRadiusAU * 0.5, commandedAUPerS,
-  );
-  const maxSteps = Math.min(
-    Math.max(Math.ceil((estimateS * 2 + 60) / DT_S), 600),
-    6000,
-  );
+  const maxSteps = laneSimMaxSteps(surfaceDist0, targetSurfaceRadiusAU, commandedAUPerS, 0);
 
   const ship = dropPos.clone();
   const prevShip = new THREE.Vector3();
@@ -1555,6 +1645,111 @@ export function scoreApproachLaneDetail(
     lane: completed ? worst : Math.min(worst, LANE_CLEAN_RATIO - 0.01),
     approach,
   };
+}
+
+/**
+ * Braked exit for one candidate approach: the seconds the ship spends below
+ * LANE_BRAKED_SHARE of the target's own pacing, min(commanded, target cap),
+ * everywhere the approach measure does not look: from the drop to the
+ * approach window, then from the window's inner edge round perigee and out
+ * to `exitDistAU` above the surface on the receding leg. Inside the window
+ * the approach gate rules; this measure ranks what the gate leaves open.
+ *
+ * Unlike the lane score, the ship here flies the braked speed itself,
+ * min(target pacing, every lane body's cap), so a moon that holds it back
+ * holds it back for as long as it really would, and a ship one moon slowed
+ * meets the next one later. Lane bodies move linearly at the live clock
+ * rate, as in the lane score. Within each step a body's closest approach is
+ * solved on the relative segment, swept at the speed the ship flew on the
+ * step before (the speed this step flies is what the sweep decides). It
+ * skips the app's easing of a loosening cap (CAP_TRANSITION_TAU_S) and
+ * keeps the lane score's coarse step, for cost: ranked on an eased 0.05 s
+ * run instead, the planet fan's fallback ships the same lane in more than
+ * nine epochs in ten.
+ *
+ * Returns Infinity for a run that has not reached `exitDistAU` within its
+ * step budget: fail-closed, so a truncated run ranks behind every run that
+ * finished.
+ */
+export function brakedExitSeconds(
+  dropPos: THREE.Vector3,
+  aimPoint: THREE.Vector3,
+  targetPos: THREE.Vector3,
+  targetSurfaceRadiusAU: number,
+  laneBodies: readonly LaneBody[],
+  commandedAUPerS: number,
+  timeRate: number,
+  exitDistAU: number,
+): number {
+  if (laneBodies.length === 0) return 0;
+  const dir = aimPoint.clone().sub(dropPos);
+  if (dir.lengthSq() < 1e-24) return 0;
+  dir.normalize();
+  const commanded = Number.isFinite(commandedAUPerS) && commandedAUPerS >= 0
+    ? Math.max(commandedAUPerS, 1e-12)
+    : Infinity;
+  const k = BODY_APPROACH_K_PER_S;
+  const R = targetSurfaceRadiusAU;
+  const DT_S = LANE_SIM_STEP_S;
+
+  const dropDist = dropPos.distanceTo(targetPos);
+  // The budget adds the exit leg past perigee at the dial, since this run
+  // goes further out than the lane score's.
+  const maxSteps = laneSimMaxSteps(dropDist - R, R, commandedAUPerS, (exitDistAU + R) / commanded);
+  const windowInnerAU = APPROACH_WINDOW_INNER_RADII * R;
+  const windowOuterAU = APPROACH_WINDOW_OUTER_SHARE * dropDist;
+
+  const ship = dropPos.clone();
+  const toTarget = new THREE.Vector3();
+  const bodyPos = new THREE.Vector3();
+  const rel = new THREE.Vector3();
+  const relStep = new THREE.Vector3();
+  let receding = false;
+  let elapsed = 0;
+  let lastSpeed = -1;
+  let slowSteps = 0;
+
+  for (let step = 0; step < maxSteps; step++) {
+    toTarget.copy(targetPos).sub(ship);
+    const centerDist = toTarget.length();
+    const cosTarget = centerDist > 1e-12 ? toTarget.dot(dir) / centerDist : 1;
+    const pace = Math.min(
+      commanded,
+      governedSpeedCap(centerDist - R, R, cosTarget, k, BODY_APPROACH_V_MIN_AU_S),
+    );
+    const sweepSpeed = lastSpeed < 0 ? pace : lastSpeed;
+    let speed = pace;
+    for (const body of laneBodies) {
+      bodyPos.copy(body.pos).addScaledVector(body.velAUPerS, elapsed * timeRate);
+      rel.copy(bodyPos).sub(ship);
+      relStep.copy(body.velAUPerS).multiplyScalar(DT_S * timeRate)
+        .addScaledVector(dir, -sweepSpeed * DT_S);
+      const stepLenSq = relStep.lengthSq();
+      const tClosest = stepLenSq > 1e-30
+        ? THREE.MathUtils.clamp(-rel.dot(relStep) / stepLenSq, 0, 1)
+        : 0;
+      rel.addScaledVector(relStep, tClosest);
+      const closest = rel.length();
+      const cosBody = closest > 1e-12
+        ? THREE.MathUtils.clamp(rel.dot(dir) / closest, -1, 1)
+        : 1;
+      const bodyCap = governedSpeedCap(
+        closest - body.governedRadiusAU, body.governedRadiusAU, cosBody,
+        k, BODY_APPROACH_V_MIN_AU_S,
+      );
+      if (bodyCap < speed) speed = bodyCap;
+    }
+    const inWindow = !receding && centerDist > windowInnerAU && centerDist < windowOuterAU;
+    if (!inWindow && pace > 1e-15 && speed / pace < LANE_BRAKED_SHARE) slowSteps++;
+
+    ship.addScaledVector(dir, speed * DT_S);
+    lastSpeed = speed;
+    elapsed += DT_S;
+    const nowDist = targetPos.distanceTo(ship);
+    if (nowDist > centerDist) receding = true;
+    if (receding && nowDist - R > exitDistAU) return slowSteps * DT_S;
+  }
+  return Infinity;
 }
 
 /** Standoff for a Sun teleport, in photosphere radii: 8 puts a ~14° disc in

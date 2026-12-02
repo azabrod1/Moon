@@ -45,8 +45,11 @@ import {
   estimatePassDurationS,
   scoreApproachLane,
   scoreApproachLaneDetail,
+  brakedExitSeconds,
+  BRAKED_EXIT_DIST_RADII,
   LANE_CLEAN_RATIO,
   LANE_APPROACH_GATE,
+  LANE_EXIT_BAND_S,
   type LaneBody,
   type ArrivalPose,
   MOON_LAND_RANGE_FLOOR_AU,
@@ -1838,6 +1841,185 @@ describe('the planet drop stays on the lit side', () => {
         pose.position, pose.aimPoint, inp.targetPos, R, [body], commanded, 1, R * 4,
       )).toBe(detail(body).lane);
     }
+  });
+});
+
+/** Neptune with its ring taken away, so the ring filter rejects nothing and
+ *  the whole planet fan is in play; the Sun sits on −X. */
+function ringlessNeptune(): ArrivalInputs {
+  return planetInputs('Neptune', {
+    ringNormal: undefined, ringInnerAU: undefined, ringOuterAU: undefined,
+    commandedAUPerS: 25_000 / KM_PER_AU, timeRate: 1,
+  });
+}
+
+/** One candidate of the planet fan, rebuilt from the fan's own rule: the
+ *  sunward radial turned by `azDeg` about the axis the fan calls scene-up
+ *  and raised by `elDeg` out of that plane, at the standoff, aimed one
+ *  impact parameter above the centre along projected scene-up (a ringless
+ *  planet, no aim lead). */
+function planetFanLane(inp: ArrivalInputs, azDeg: number, elDeg: number) {
+  const sunDir = inp.targetPos.clone().multiplyScalar(-1).normalize();
+  const e1 = new THREE.Vector3().crossVectors(FLIGHT_UP_SCENE, sunDir).normalize();
+  const e2 = new THREE.Vector3().crossVectors(sunDir, e1).normalize();
+  const az = azDeg * DEG2RAD;
+  const el = elDeg * DEG2RAD;
+  const dir = sunDir.clone().multiplyScalar(Math.cos(az) * Math.cos(el))
+    .addScaledVector(e1, Math.sin(az) * Math.cos(el))
+    .addScaledVector(e2, Math.sin(el))
+    .normalize();
+  const position = inp.targetPos.clone().addScaledVector(dir, arrivalStandoffAU(inp));
+  const up = FLIGHT_UP_SCENE.clone().addScaledVector(dir, -FLIGHT_UP_SCENE.dot(dir)).normalize();
+  const aimPoint = inp.targetPos.clone().addScaledVector(up, ARRIVAL_IMPACT_RADII * inp.renderedR);
+  return { position, aimPoint };
+}
+
+/** A point on a lane's exit leg, `centreRadii` target radii from the centre,
+ *  pushed `sideRadii` radii further out along the perigee offset, so a body
+ *  parked there sits beside the line rather than on it. */
+function exitLegPoint(
+  inp: ArrivalInputs,
+  lane: { position: THREE.Vector3; aimPoint: THREE.Vector3 },
+  centreRadii: number,
+  sideRadii: number,
+): THREE.Vector3 {
+  const R = inp.renderedR;
+  const u = lane.aimPoint.clone().sub(lane.position).normalize();
+  const perigee = lane.position.clone()
+    .addScaledVector(u, inp.targetPos.clone().sub(lane.position).dot(u));
+  const missR = perigee.distanceTo(inp.targetPos) / R;
+  const side = perigee.clone().sub(inp.targetPos).normalize();
+  return perigee
+    .addScaledVector(u, Math.sqrt(centreRadii ** 2 - missR ** 2) * R)
+    .addScaledVector(side, sideRadii * R);
+}
+
+describe('the braked exit: how long a pass crawls once the approach is over', () => {
+  const MOONLET_RADIUS_AU = 450 / KM_PER_AU;
+  const parkedAt = (pos: THREE.Vector3, vel = new THREE.Vector3()): LaneBody => ({
+    pos, velAUPerS: vel, governedRadiusAU: MOONLET_RADIUS_AU,
+  });
+  const exitOf = (
+    inp: ArrivalInputs,
+    lane: { position: THREE.Vector3; aimPoint: THREE.Vector3 },
+    bodies: LaneBody[],
+    opts: { commanded?: number; timeRate?: number; exitRadii?: number } = {},
+  ) => brakedExitSeconds(
+    lane.position, lane.aimPoint, inp.targetPos, inp.renderedR, bodies,
+    opts.commanded ?? inp.commandedAUPerS!, opts.timeRate ?? 1,
+    (opts.exitRadii ?? BRAKED_EXIT_DIST_RADII) * inp.renderedR,
+  );
+
+  it('the fan rebuilt here is the fan the pose search flies', () => {
+    const inp = ringlessNeptune();
+    const pose = arrivalPose(inp);
+    const lane = planetFanLane(inp, 0, 0);
+    expect(pose.position.distanceTo(lane.position)).toBeLessThan(1e-12 * lane.position.length());
+    expect(pose.aimPoint.distanceTo(lane.aimPoint)).toBeLessThan(1e-12 * lane.aimPoint.length());
+  });
+
+  it('a moon past the lane score\'s 4 R still counts: the exit is followed to 10 R', () => {
+    // Parked 9.5 radii from the centre on the way out: when the lane score
+    // stops (4 R above the surface) the moon is still 4.5 R ahead, too far
+    // for its cap to bind the dial, so the lane reads clean. A ship that
+    // flies on meets it.
+    const inp = ringlessNeptune();
+    const R = inp.renderedR;
+    const lane = planetFanLane(inp, 0, 0);
+    const moon = parkedAt(exitLegPoint(inp, lane, 9.5, 0.3));
+    expect(scoreApproachLane(
+      lane.position, lane.aimPoint, inp.targetPos, R, [moon], inp.commandedAUPerS!, 1, 4 * R,
+    )).toBe(1);
+    expect(exitOf(inp, lane, [moon], { exitRadii: 4 })).toBe(0);
+    expect(exitOf(inp, lane, [moon])).toBeGreaterThan(2);
+  });
+
+  it('moons move at the clock rate, as the lane score moves them', () => {
+    // Parked beside the exit leg 6 radii out and drifting away from it at
+    // 5 km/s. With the clock stopped it holds the ship back; at 1024× it has
+    // left the lane long before the ship gets there.
+    const inp = ringlessNeptune();
+    const lane = planetFanLane(inp, 0, 0);
+    const pos = exitLegPoint(inp, lane, 6, 0.3);
+    const side = pos.clone().sub(inp.targetPos);
+    const u = lane.aimPoint.clone().sub(lane.position).normalize();
+    side.addScaledVector(u, -side.dot(u)).normalize();
+    const vel = side.multiplyScalar(5 / KM_PER_AU);
+    const drifting = [parkedAt(pos, vel)];
+    expect(exitOf(inp, lane, drifting, { timeRate: 0 })).toBeGreaterThan(1);
+    expect(exitOf(inp, lane, drifting, { timeRate: 1024 })).toBe(0);
+    // The rate scales the moon's motion and nothing else: 1024× on the
+    // clock is the same run as a moon 1024 times as fast.
+    const fast = [parkedAt(pos.clone(), vel.clone().multiplyScalar(1024))];
+    expect(exitOf(inp, lane, drifting, { timeRate: 1024 }))
+      .toBe(exitOf(inp, lane, fast, { timeRate: 1 }));
+    expect(exitOf(inp, lane, drifting, { timeRate: 512 }))
+      .toBe(exitOf(inp, lane, fast, { timeRate: 0.5 }));
+  });
+
+  it('a run that never reaches 10 R is fail-closed: it reads as an endless crawl', () => {
+    const inp = ringlessNeptune();
+    const lane = planetFanLane(inp, 0, 0);
+    // Far off the lane: at the default dial nothing brakes.
+    const bystander = [parkedAt(exitLegPoint(inp, lane, 6, 6))];
+    expect(exitOf(inp, lane, bystander)).toBe(0);
+    // A zero dial never gets the ship there: a truncated run proves nothing,
+    // so it ranks behind every run that finished.
+    expect(exitOf(inp, lane, bystander, { commanded: 0 })).toBe(Infinity);
+    // Nor does a moon parked on the line itself: the governor's floor creeps
+    // the ship through its shell for longer than the run allows.
+    const onLine = [parkedAt(exitLegPoint(inp, lane, 4, 0))];
+    expect(exitOf(inp, lane, onLine)).toBe(Infinity);
+  });
+
+  it('where the whole-run lane and the braked exit disagree, the band ships the most lit short crawl', () => {
+    // Every lane dirty, none braked by it: a lane body a tenth wider than
+    // Neptune, its centre nudged 0.05 R sunward, dents each pass by how
+    // close it comes to that centre and never holds the ship below 0.8 of
+    // its pace. It dents the 60°-elevation lane least, so the whole-run
+    // ranking ships that lane. Two moonlets parked 10 R out, past the lane
+    // score's horizon, sit on the exit legs of that lane and of the
+    // sunward one: both now crawl, and only the braked exit sees it.
+    const inp0 = ringlessNeptune();
+    const R = inp0.renderedR;
+    const sunDir = inp0.targetPos.clone().multiplyScalar(-1).normalize();
+    const shell: LaneBody = {
+      pos: inp0.targetPos.clone().addScaledVector(sunDir, 0.05 * R),
+      velAUPerS: new THREE.Vector3(),
+      governedRadiusAU: 1.1 * R,
+    };
+    const sunward = planetFanLane(inp0, 0, 0);
+    const wholeRunBest = planetFanLane(inp0, 0, 60);
+    const laneBodies = [
+      shell,
+      parkedAt(exitLegPoint(inp0, sunward, 10, 0.3)),
+      parkedAt(exitLegPoint(inp0, wholeRunBest, 10, 0.3)),
+    ];
+    const inp: ArrivalInputs = { ...inp0, laneBodies };
+    const pose = arrivalPose(inp);
+
+    // The band's pick: 20° off-sun (azimuth ±20°, level), the most lit lane
+    // whose exit is within LANE_EXIT_BAND_S of the shortest. The whole-run
+    // ranking shipped the 60° lane.
+    expect(dropOffSunDeg(pose, inp.targetPos)).toBeCloseTo(20, 6);
+
+    const picked = { position: pose.position, aimPoint: pose.aimPoint };
+    const detail = (lane: typeof picked) => scoreApproachLaneDetail(
+      lane.position, lane.aimPoint, inp.targetPos, R, laneBodies,
+      inp.commandedAUPerS!, 1, 4 * R,
+    );
+    for (const lane of [picked, sunward, wholeRunBest]) {
+      expect(detail(lane).lane).toBeLessThan(LANE_CLEAN_RATIO);
+      expect(detail(lane).approach).toBeGreaterThanOrEqual(LANE_APPROACH_GATE);
+    }
+    // The two measures disagree: the whole-run lane prefers the 60° lane,
+    // the braked exit puts it and the sunward lane far behind the pick.
+    expect(detail(wholeRunBest).lane).toBeGreaterThan(detail(picked).lane);
+    expect(detail(wholeRunBest).lane).toBeGreaterThan(detail(sunward).lane);
+    const pickedExit = exitOf(inp, picked, laneBodies);
+    expect(pickedExit).toBeLessThanOrEqual(LANE_EXIT_BAND_S);
+    expect(exitOf(inp, wholeRunBest, laneBodies)).toBeGreaterThan(pickedExit + 5);
+    expect(exitOf(inp, sunward, laneBodies)).toBeGreaterThan(pickedExit + 5);
   });
 });
 

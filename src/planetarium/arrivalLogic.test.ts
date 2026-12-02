@@ -2021,6 +2021,55 @@ describe('the braked exit: how long a pass crawls once the approach is over', ()
     expect(exitOf(inp, wholeRunBest, laneBodies)).toBeGreaterThan(pickedExit + 5);
     expect(exitOf(inp, sunward, laneBodies)).toBeGreaterThan(pickedExit + 5);
   });
+
+  it('the band is half a second wide: the more lit lane ships 0.4 s behind the shortest crawl, not 0.8 s behind', () => {
+    // The shell of the fixture above makes every lane dirty with no crawl of
+    // its own. One moonlet parked 7 R out, about 3 R beside the sunward
+    // lane's exit leg, gives that lane (the most lit) a short crawl and
+    // leaves the level 20° lanes at none. The crawl shrinks as the moonlet
+    // moves off the line: 3.03 R off it is 0.4 s, inside the band, so the
+    // sunward lane still ships; 2.95 R off it is 0.8 s, outside the band, so
+    // a 20° lane, the shorter crawl, ships instead.
+    const inp0 = ringlessNeptune();
+    const R = inp0.renderedR;
+    const sunDir = inp0.targetPos.clone().multiplyScalar(-1).normalize();
+    const shell: LaneBody = {
+      pos: inp0.targetPos.clone().addScaledVector(sunDir, 0.05 * R),
+      velAUPerS: new THREE.Vector3(),
+      governedRadiusAU: 1.1 * R,
+    };
+    const sunward = planetFanLane(inp0, 0, 0);
+    const level20 = planetFanLane(inp0, 20, 0);
+    const arrive = (sideRadii: number) => {
+      const laneBodies = [shell, parkedAt(exitLegPoint(inp0, sunward, 7, sideRadii))];
+      const inp: ArrivalInputs = { ...inp0, laneBodies };
+      for (const lane of [sunward, level20]) {
+        const detail = scoreApproachLaneDetail(
+          lane.position, lane.aimPoint, inp.targetPos, R, laneBodies,
+          inp.commandedAUPerS!, 1, 4 * R,
+        );
+        expect(detail.lane).toBeLessThan(LANE_CLEAN_RATIO);
+        expect(detail.approach).toBeGreaterThanOrEqual(LANE_APPROACH_GATE);
+      }
+      return {
+        offSunDeg: dropOffSunDeg(arrivalPose(inp), inp.targetPos),
+        crawlBehindS: exitOf(inp, sunward, laneBodies) - exitOf(inp, level20, laneBodies),
+        level20ExitS: exitOf(inp, level20, laneBodies),
+      };
+    };
+
+    const inside = arrive(3.03);
+    expect(inside.level20ExitS, 'inside: the 20° lane does not crawl').toBe(0);
+    expect(inside.crawlBehindS, 'inside: the sunward lane crawls a little longer').toBeGreaterThan(0.2);
+    expect(inside.crawlBehindS, 'inside: but by less than half a second').toBeLessThan(0.5);
+    expect(inside.offSunDeg, 'inside the band the more lit sunward lane ships').toBeCloseTo(0, 6);
+
+    const outside = arrive(2.95);
+    expect(outside.level20ExitS, 'outside: the 20° lane does not crawl').toBe(0);
+    expect(outside.crawlBehindS, 'outside: the sunward lane crawls more than half a second longer').toBeGreaterThan(0.5);
+    expect(outside.crawlBehindS, 'outside: but by less than a second').toBeLessThan(1);
+    expect(outside.offSunDeg, 'outside the band the shorter crawl, 20° off-sun, ships').toBeCloseTo(20, 6);
+  });
 });
 
 describe('flyover composition — the signed contract', () => {

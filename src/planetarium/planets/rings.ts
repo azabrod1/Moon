@@ -4,12 +4,14 @@
  * so it inherits the planet group's pole orientation (Uranus's rings stand
  * near-vertical from its 98° tilt for free).
  *
- * Saturn is the showpiece. The others are faint and dark in reality — Uranus's
+ * Saturn is the showpiece, its band edges placed from the NSSDC's radii in km
+ * (SATURN_RING_EDGES_KM). The others are faint and dark in reality — Uranus's
  * narrow charcoal ringlets, Jupiter's single dust ring, Neptune's tenuous
  * sheet — present for realism, not spectacle.
  */
 import * as THREE from 'three';
 import { applyTextureDefaults } from '../world/texturePolicy';
+import { applyOrbitLineStencilStamp } from '../world/orbitLineStencil';
 
 export type RingStyle = 'saturn' | 'uranus' | 'jupiter' | 'neptune';
 
@@ -28,6 +30,80 @@ export const RING_CONFIGS: Record<string, RingConfig> = {
 
 /** Texels across the radial strip: x = 0 is the inner edge, STRIP_WIDTH the outer. */
 export const STRIP_WIDTH = 1024;
+
+/**
+ * Saturn's ring edges in km from the planet's centre, transcribed from the
+ * NSSDC Saturnian Rings Fact Sheet
+ * (https://nssdc.gsfc.nasa.gov/planetary/factsheet/satringfact.html, updated
+ * 19 April 2022). The strip (RING_CONFIGS.Saturn, 1.24 to 2.27 radii) already
+ * spans the C ring's inner edge to the A ring's outer edge; these place the
+ * bands inside it, and the cast shadow on the globe (surfaceShading's
+ * ringShadowOpacity) takes its landmarks from the same numbers.
+ *
+ * The sheet lists a gap narrower than 1000 km by its inner edge alone, so the
+ * Encke Gap's width is ENCKE_GAP_WIDTH_KM below. The Keeler Gap (136,487 km,
+ * 35 km wide) is narrower than one texel of the strip (60.6 km) and is not
+ * painted.
+ */
+export const SATURN_RING_EDGES_KM = {
+  /** Saturn's equatorial radius: the sheet's own reference, and planetData's. */
+  equator: 60_268,
+  cInner: 74_658,
+  /** The C ring's outer edge, which is the B ring's inner edge. */
+  cOuter: 91_975,
+  /** The B ring's outer edge, which is the Cassini Division's inner edge. */
+  bOuter: 117_507,
+  /** The A ring's inner edge, which is the Cassini Division's outer edge. */
+  aInner: 122_340,
+  enckeInner: 133_410,
+  aOuter: 136_780,
+} as const;
+
+/** The Encke Gap's width: 133,423 to 133,745 km in the PDS Rings Node's table
+ *  (https://pds-rings.seti.org/saturn/saturn_tables.html, after French et al.
+ *  2017), laid from the NSSDC inner edge. About five texels of the strip. */
+export const ENCKE_GAP_WIDTH_KM = 133_745 - 133_423;
+
+/** A radius in km from Saturn's centre as a position on its strip (t: 0 at
+ *  the inner edge, 1 at the outer). */
+export function saturnRingT(km: number): number {
+  const { innerFactor, outerFactor } = RING_CONFIGS.Saturn;
+  return (km / SATURN_RING_EDGES_KM.equator - innerFactor) / (outerFactor - innerFactor);
+}
+
+/** Saturn's band edges on the strip, from the table above. */
+export const SATURN_RING_BANDS = {
+  cOuter: saturnRingT(SATURN_RING_EDGES_KM.cOuter),
+  bOuter: saturnRingT(SATURN_RING_EDGES_KM.bOuter),
+  aInner: saturnRingT(SATURN_RING_EDGES_KM.aInner),
+  enckeInner: saturnRingT(SATURN_RING_EDGES_KM.enckeInner),
+  enckeOuter: saturnRingT(SATURN_RING_EDGES_KM.enckeInner + ENCKE_GAP_WIDTH_KM),
+} as const;
+
+/** Where the A ring's outer fade starts on the strip. The real edge is sharp
+ *  (held by a resonance with Janus and Epimetheus) and the strip ends at it,
+ *  so the fade is its last five texels, about 300 km: a soft pixel rather
+ *  than a cut, and clear of the Encke Gap. */
+export const SATURN_RING_OUTER_FADE_START = 0.995;
+
+/** Where the C ring's inner fade ends on the strip: the C ring is faint and
+ *  diffuse at its inner edge, which the D ring continues inside. */
+export const SATURN_RING_INNER_FADE_END = 0.05;
+
+/** Each band's opacity on Saturn's strip, 0..1, from the normal optical
+ *  depths the NSSDC sheet lists (an opacity of 1 − e^−τ): the B ring at τ 0.4
+ *  to 2.5 nearly solid, the A ring at 0.4 to 1.0 about two thirds, the C ring
+ *  at 0.05 to 0.35 about a fifth, and the Cassini Division at 0 to 0.1 nearly
+ *  clear. The C ring ramps from `cInner` at its inner edge to `cOuter` at the
+ *  B ring. The Encke Gap is emptier than the Division. */
+export const SATURN_BAND_ALPHA = {
+  cInner: 0.15,
+  cOuter: 0.25,
+  b: 0.92,
+  cassini: 0.08,
+  a: 0.65,
+  encke: 0.06,
+} as const;
 
 // Deterministic hash so the ring texture is identical every run.
 function seededRand(seed: number): number {
@@ -52,27 +128,37 @@ export function paintRing(x: number, style: RingStyle): [number, number, number,
   const t = x / STRIP_WIDTH;
 
   if (style === 'saturn') {
-    // Band layout (C/B/Cassini/A/Encke) is mirrored by ringShadowOpacity() in
-    // world/surfaceShading.ts for the cast shadow — keep the two in step.
-    let alpha = 0.75;
-    if (t < 0.18) alpha *= 0.3 + (t / 0.18) * 0.4; // C ring (inner, faint)
-    if (t > 0.57 && t < 0.63) alpha = 0.04; // Cassini Division
-    if (t > 0.82 && t < 0.84) alpha = 0.08; // Encke Gap
-    if (t < 0.05) alpha *= t / 0.05; // inner edge falloff
-    if (t > 0.92) alpha *= (1 - t) / 0.08; // outer edge falloff
+    // The band edges come from SATURN_RING_EDGES_KM, which the cast shadow's
+    // ringShadowOpacity() in world/surfaceShading.ts reads too.
+    const band = SATURN_RING_BANDS;
+    const opacity = SATURN_BAND_ALPHA;
+    let alpha: number;
+    if (t < band.cOuter) {
+      alpha = opacity.cInner + (opacity.cOuter - opacity.cInner) * (t / band.cOuter); // C ring (inner, faint)
+    } else if (t < band.bOuter) {
+      alpha = opacity.b; // B ring
+    } else if (t < band.aInner) {
+      alpha = opacity.cassini; // Cassini Division
+    } else if (t > band.enckeInner && t < band.enckeOuter) {
+      alpha = opacity.encke; // Encke Gap
+    } else {
+      alpha = opacity.a; // A ring
+    }
+    if (t < SATURN_RING_INNER_FADE_END) alpha *= t / SATURN_RING_INNER_FADE_END; // inner edge falloff
+    if (t > SATURN_RING_OUTER_FADE_START) {
+      alpha *= (1 - t) / (1 - SATURN_RING_OUTER_FADE_START); // outer edge falloff
+    }
 
     const brightness = 200 + seededRand(x * 7.3) * 30; // warm ivory/tan
     let r = brightness;
     let g = brightness * 0.92;
     let b = brightness * 0.78;
-    if (t < 0.57) {
-      r *= 1.05; // B ring (brightest, inner half)
-      g *= 1.0;
-    } else if (t > 0.63) {
+    if (t < band.bOuter) {
+      r *= 1.05; // C and B rings (the B ring brightest)
+    } else if (t >= band.aInner) {
       r *= 0.88; // A ring (slightly dimmer, outer)
       g *= 0.85;
       b *= 0.82;
-      alpha *= 0.75;
     }
     if (seededRand(x * 13.7) < 0.04) alpha *= 0.15; // fine structure
     return [r, g, b, alpha * 255];
@@ -205,6 +291,44 @@ function augmentRingMaterial(
   };
   mat.needsUpdate = true;
   return fx;
+}
+
+/** The strip opacity above which Saturn's ring stamps out the stars: halfway
+ *  from the A ring's to the B ring's, so the dense B ring hides what is
+ *  behind it while the A ring, the C ring and the gaps let stars through. */
+export const SATURN_STAR_STAMP_ALPHA = (SATURN_BAND_ALPHA.a + SATURN_BAND_ALPHA.b) / 2;
+
+/**
+ * An invisible copy of a ring that stamps the orbit-line stencil value where
+ * the ring is dense (world/orbitLineStencil.ts), so the starfield and the
+ * asteroid belt, which skip that value, never draw over it. Saturn's alone:
+ * the other systems are faint dust a star should shine through.
+ *
+ * It writes no colour and no depth, and is opaque so it draws in three's
+ * opaque pass, ahead of every transparent object; the ring itself is
+ * transparent and draws among them, which is why stars used to land on top
+ * of it. It reads the ring's own strip through an alpha test, and hangs under
+ * the ring mesh so it shares the ring's frame and visibility. Null for a
+ * style with nothing dense enough to hide a star.
+ */
+export function createRingStarStamp(
+  geometry: THREE.BufferGeometry,
+  map: THREE.Texture | null,
+  style: RingStyle,
+): THREE.Mesh | null {
+  if (style !== 'saturn' || !map) return null;
+  const material = new THREE.MeshBasicMaterial({
+    map,
+    alphaTest: SATURN_STAR_STAMP_ALPHA,
+    colorWrite: false,
+    depthWrite: false,
+    transparent: false,
+    side: THREE.DoubleSide,
+  });
+  applyOrbitLineStencilStamp(material);
+  const stamp = new THREE.Mesh(geometry, material);
+  stamp.name = 'RingStarStamp';
+  return stamp;
 }
 
 export function createPlanetRings(

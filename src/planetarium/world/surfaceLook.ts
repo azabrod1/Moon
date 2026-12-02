@@ -3,8 +3,8 @@
  * are a look rather than a measurement, in one table, with the URL switches
  * that move them in any build.
  *
- * Three today, all Mars's. The relief's depth — the normal map's scale on the
- * material, which the streamed sectors mirror each frame (PlanetFactory
+ * Mars's three, and Titan's contrast. Mars's: the relief's depth — the normal
+ * map's scale on the material, which the streamed sectors mirror each frame (PlanetFactory
  * authors it; 0.5 is half the 2.4× the maps are baked at). How much of the
  * air's haze a direct view shows — surfaceShading's SURFACE_HAZE_CLEAR_VIEW
  * rule, where Earth is graded down and Mars had no grade: a dusty haze is
@@ -17,14 +17,25 @@
  * mid-latitudes its 5th-to-95th percentile luminance spans 1.9× where the
  * map it replaced spanned 4.0×.
  *
+ * Titan's: its map is the ground seen through the 938 nm window of the
+ * Cassini mosaic, dune seas, lakes and mosaic seams in hard contrast (the
+ * 5th-to-95th percentile between ±45° spans 10.5×), where the moon a visitor
+ * sees is an orange haze ball that hides nearly all of it. A gain of 0.4 draws
+ * that span as 2.6×: the dunes a hint under the haze. No haze shell is drawn
+ * for any moon, so this grade is the whole of Titan's haze. A moon reads the
+ * contrast alone (its relief and haze fields are not drawn), its air block is
+ * seated once when the surface is built, and the DEV pin reaches planets only,
+ * so Titan's number moves by its link, `?titancontrast=`.
+ *
  * Why switches rather than new defaults: a look is judged on a real screen,
  * and this box renders Mars with no haze at all (the atmosphere tables never
  * bake on a software renderer). So each number is a link —
  * `?marsrelief=1&marshaze=0.5&marscontrast=1.5` — the candidates are compared
  * on a phone, and the defaults move to the winner. The table's numbers ARE the
  * shipped picture until then, and a switch alone is a kill switch for its
- * term. In DEV `__moon.surfaceLook('Mars', {…})` moves them live, so a sheet
- * of candidates comes out of one page load.
+ * term (`?titancontrast=1` draws Titan's map as it is). In DEV
+ * `__moon.surfaceLook('Mars', {…})` moves a planet's live, so a sheet of
+ * candidates comes out of one page load.
  *
  * Pure: the URL is read once at module evaluation where one exists, and the
  * parser is a function of the search string, so the rules are tested without
@@ -41,8 +52,9 @@ export interface SurfaceLook {
   /** Contrast gain on the albedo in log luminance; 1 is the map as it is. */
   contrast: number;
   /** The linear luminance the contrast turns about: the body's own typical
-   *  albedo, so the gain deepens the dark ground and brightens the bright
-   *  without moving the body's overall brightness. */
+   *  albedo as its map holds it (before any albedo grade or eclipse shade on
+   *  the material's colour), so the gain deepens the dark ground and brightens
+   *  the bright without moving the body's overall brightness. */
   contrastPivot: number;
 }
 
@@ -50,7 +62,7 @@ export interface SurfaceLook {
 export type SurfaceLookOverride = Partial<Pick<SurfaceLook, 'relief' | 'haze' | 'contrast'>>;
 
 /** The pivot a body with no entry carries beside its gain of 1, where it is
- *  never read: Mars's, the one body with an entry. */
+ *  never read: Mars's, the first body with an entry. */
 export const DEFAULT_ALBEDO_PIVOT = 0.18;
 
 /** The shipped picture, per body. A body not named here is drawn as it was:
@@ -59,6 +71,10 @@ export const SURFACE_LOOK: Readonly<Record<string, SurfaceLook>> = {
   // The pivot is the shipped 4K map's median linear luminance between ±45°
   // (0.178, measured on public/textures/4k/mars.v3.webp).
   Mars: { relief: 0.5, haze: null, contrast: 1, contrastPivot: DEFAULT_ALBEDO_PIVOT },
+  // The pivot is the boot map's median linear luminance between ±45° (0.1538,
+  // measured on public/textures/titan.webp, 2048 × 1024, Titan's only rung).
+  // Relief and haze are not read for a moon.
+  Titan: { relief: 0.5, haze: null, contrast: 0.4, contrastPivot: 0.154 },
 };
 
 /** What a link may ask for. A relief past 4 is facets; a haze past 1 leaves

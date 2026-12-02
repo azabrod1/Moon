@@ -210,6 +210,7 @@ import {
   surfaceGroundTexture,
 } from './surfaceDetailNoise';
 import { PLANETS } from '../planets/planetData';
+import { SATURN_RING_BANDS, SATURN_RING_OUTER_FADE_START, STRIP_WIDTH } from '../planets/rings';
 import { createHazeAirUniforms, hazeCacheCompiled, hazeProbeCompiled, hazeSurfaceDeclsGlsl } from '../../app/hazeCache';
 import { smootherstep } from '../../shared/math/smoothstep';
 
@@ -1344,24 +1345,34 @@ if (GROUND_ON(uWaterGloss > 0.0)) {
 #endif
 }`;
 
+// Saturn's landmarks on its ring strip (planets/rings.ts, from the NSSDC's
+// radii in km), as the shadow's smooth shapes are centred and sized on them.
+const RING_CASSINI_CENTRE = (SATURN_RING_BANDS.bOuter + SATURN_RING_BANDS.aInner) / 2;
+const RING_CASSINI_HALF = (SATURN_RING_BANDS.aInner - SATURN_RING_BANDS.bOuter) / 2;
+const RING_ENCKE_CENTRE = (SATURN_RING_BANDS.enckeInner + SATURN_RING_BANDS.enckeOuter) / 2;
+const ringT = (t: number): string => t.toFixed(4);
+
 // Analytic stand-in for Saturn's ring opacity across the annulus (t: 0 inner …
 // 1 outer), used only for the shadow it casts — the major features that read on
 // the globe are the dense B ring, the clear Cassini Division, and the slightly
-// thinner A ring. This mirrors the band layout painted by paintRing('saturn') in
-// planets/rings.ts; keep the two in step so the cast shadow lines up with the
-// ring that casts it (this is a coarse re-derivation, not a shared source).
+// thinner A ring. The shapes are smooth and the shader's own; where they sit
+// is the painter's table (SATURN_RING_BANDS), so the cast shadow lines up with
+// the ring that casts it. The Cassini dip is a Gaussian three quarters of the
+// gap's half-width and the Encke dip one under a texel of the strip, so each
+// stays inside the gap it stands for; the A ring's thinning ramps across the
+// outer half of the Division to as far into the A ring.
 export const RING_SHADOW_OPACITY_GLSL = /* glsl */ `
 float ringShadowOpacity(float t) {
   if (t < 0.0 || t > 1.0) return 0.0;
   float a = 0.9;
-  a *= mix(0.4, 1.0, smoothstep(0.02, 0.18, t));         // C ring (faint inner)
-  a *= mix(1.0, 0.8, smoothstep(0.58, 0.66, t));         // A ring a touch thinner than B
-  float cas = (t - 0.6) / 0.022;                          // squared explicitly: pow() of a
+  a *= mix(0.4, 1.0, smoothstep(0.02, ${ringT(SATURN_RING_BANDS.cOuter)}, t));         // C ring (faint inner)
+  a *= mix(1.0, 0.8, smoothstep(${ringT(RING_CASSINI_CENTRE)}, ${ringT(2 * SATURN_RING_BANDS.aInner - RING_CASSINI_CENTRE)}, t));         // A ring a touch thinner than B
+  float cas = (t - ${ringT(RING_CASSINI_CENTRE)}) / ${ringT(0.75 * RING_CASSINI_HALF)};                          // squared explicitly: pow() of a
   a *= 1.0 - 0.92 * exp(-cas * cas);                      // negative base is undefined in GLSL — Cassini
-  float enk = (t - 0.83) / 0.008;
+  float enk = (t - ${ringT(RING_ENCKE_CENTRE)}) / ${ringT(0.8 / STRIP_WIDTH)};
   a *= 1.0 - 0.6 * exp(-enk * enk);                       // Encke Gap
   a *= smoothstep(0.0, 0.04, t);                         // inner edge falloff
-  a *= 1.0 - smoothstep(0.92, 1.0, t);                   // outer edge falloff
+  a *= 1.0 - smoothstep(${SATURN_RING_OUTER_FADE_START.toFixed(3)}, 1.0, t);                   // outer edge falloff
   return clamp(a, 0.0, 1.0);
 }
 `;
@@ -2264,8 +2275,8 @@ const SURFACE_MAP_FRAGMENT = /* glsl */ `
 	#ifdef DECODE_VIDEO_TEXTURE
 		sampledDiffuseColor = sRGBTransferEOTF( sampledDiffuseColor );
 	#endif
+	if ( DECK_OFF ) sampledDiffuseColor.rgb = albedoContrast( sampledDiffuseColor.rgb );
 	diffuseColor *= sampledDiffuseColor;
-	if ( DECK_OFF ) diffuseColor.rgb = albedoContrast( diffuseColor.rgb );
 #endif
 `;
 
@@ -2432,9 +2443,14 @@ const CLOUD_LIGHT_DECLS = import.meta.env.DEV
  * 1 for every body but the ones the look table names, and 1 is the map
  * EXACTLY — the early return, not a pow that rounds — and the branch is
  * uniform, so the ground pays nothing where it is off. x is the gain, y the
- * pivot luminance. Applied to the ground's albedo alone: the cloud deck shares
- * the globe's air block, and a grade meant for the ground would otherwise
- * read as a grade on the clouds too.
+ * pivot luminance. Applied to the ground's map sample alone. Not the deck's:
+ * the cloud deck shares the globe's air block, and a grade meant for the
+ * ground would otherwise read as a grade on the clouds too. And before the
+ * material's colour multiplies it: that colour is the body's albedo grade
+ * times, on a moon, its eclipse shade (world/albedoGrade), and a gain under 1
+ * on the product lifts the shade with the dark ground: Titan at 0.4 would
+ * draw Saturn's umbra, 0.03 of daylight, at a quarter. So the pivot is the
+ * map's own typical luminance.
  */
 const ALBEDO_CONTRAST_GLSL = /* glsl */ `
 uniform vec2 uAlbedoContrast;

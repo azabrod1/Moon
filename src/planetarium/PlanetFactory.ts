@@ -22,7 +22,7 @@ import { PLANETS, type PlanetData, SUN_DATA } from './planets/planetData';
 import { SUN_RADIUS_AU } from '../astronomy/constants';
 import { bodyShape } from '../astronomy/bodyShape';
 import type { SpheroidShape } from '../astronomy/spheroid';
-import { createPlanetRings, RING_CONFIGS, type RingShadingFx } from './planets/rings';
+import { createPlanetRings, createRingStarStamp, RING_CONFIGS, type RingShadingFx } from './planets/rings';
 import {
   atmosphereVertexShader,
   atmosphereFragmentShader,
@@ -1575,6 +1575,11 @@ export async function createPlanetMesh(planet: PlanetData): Promise<PlanetMesh> 
     rings = built.mesh;
     ringFx = built.fx;
     group.add(rings);
+    // Stars skip the dense part of the ring (planets/rings.ts createRingStarStamp).
+    const stamp = createRingStarStamp(
+      rings.geometry, (rings.material as THREE.MeshStandardMaterial).map, ringCfg.style,
+    );
+    if (stamp) rings.add(stamp);
   }
 
   // Every mesh that draws a hard edge at the body's own radius refines

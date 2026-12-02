@@ -24,6 +24,22 @@ describe('the shipped look', () => {
     expect(DEFAULT_ALBEDO_PIVOT).toBeLessThan(0.3);
   });
 
+  it('mutes Titan\'s ground toward the haze that hides it, about its own map\'s typical luminance', () => {
+    // A look, judged by eye: the 938 nm map's dunes and lakes drawn at 0.4 of
+    // their contrast. The pivot is the shipped map's own median between ±45°.
+    expect(SURFACE_LOOK.Titan).toEqual({ relief: 0.5, haze: null, contrast: 0.4, contrastPivot: 0.154 });
+    expect(surfaceLookOf('Titan')).toEqual(SURFACE_LOOK.Titan);
+    // The pivot maps to itself, and the map's 5th-to-95th percentile span of
+    // 10.5x comes out near 2.6x.
+    const p = SURFACE_LOOK.Titan.contrastPivot;
+    expect(albedoContrast([p, p, p], 0.4, p)[0]).toBeCloseTo(p, 12);
+    const low = albedoContrast([0.0304, 0.0304, 0.0304], 0.4, p)[0];
+    const high = albedoContrast([0.319, 0.319, 0.319], 0.4, p)[0];
+    expect(high / low).toBeCloseTo(Math.pow(0.319 / 0.0304, 0.4), 6);
+    expect(high / low).toBeGreaterThan(2.4);
+    expect(high / low).toBeLessThan(2.8);
+  });
+
   it('is nothing for a body the table does not name', () => {
     expect(surfaceLookOf('Earth')).toBeUndefined();
     expect(setSurfaceLookOverride('Earth', { contrast: 2 })).toBeUndefined();
@@ -51,6 +67,7 @@ describe('the switches in a link', () => {
 
   it('name only bodies in the table', () => {
     expect(parseSurfaceLookParams('?earthcontrast=2&moonrelief=1')).toEqual({});
+    expect(parseSurfaceLookParams('?titancontrast=0.6')).toEqual({ Titan: { contrast: 0.6 } });
   });
 
   it('stand under the table at boot and leave the rest of it alone', () => {

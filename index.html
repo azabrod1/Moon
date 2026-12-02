@@ -4842,16 +4842,18 @@
          bar's inner edges and halfway to its neighbour, so no two targets
          overlap and the bar keeps its look: the rail up to the bar's top and
          the date down to its bottom (the two are stacked and do different
-         things, so neither grows into the other), both out to .bar-time's
-         edges (a tap past the rail's end is its end detent); −, + and Stats
-         to the bar's inner edges, about 44 tall, and sideways to share the
-         gaps (13 px from the date to −, 6 px from + to Stats); the cluster's
-         buttons 3 px all round, which leaves 1 px between neighbours. */
+         things, so neither grows into the other); the date out to .bar-time's
+         edges too, but not the rail, whose ends are its slowest and fastest
+         detents, so a tap that just missed − must not warp the clock; −, +
+         and Stats to the bar's inner edges, about 44 tall, and sideways to
+         share the gaps (13 px from the date to −, 6 px from + to Stats); the
+         cluster's buttons 3 px all round, which leaves 1 px between
+         neighbours. */
       .time-rail::before, .tr-clock::before, #planetarium-speed-down::before,
       #planetarium-speed-up::before, .bar-stats::before, #planetarium-actions .act-btn::before {
         content: ''; position: absolute;
       }
-      .time-rail::before { top: -6px; bottom: 0; left: -6px; right: -6px; }
+      .time-rail::before { top: -6px; bottom: 0; left: 0; right: 0; }
       .tr-clock::before { top: 0; bottom: -5px; left: -6px; right: -6px; }
       #planetarium-speed-down, #planetarium-speed-up, .bar-stats { position: relative; }
       #planetarium-speed-down::before { top: -8px; bottom: -8px; left: -7px; right: -3px; }
@@ -4971,7 +4973,7 @@
       .time-rail-wrap { min-width: 100px; }
       /* The hit slop shares the narrower gaps: 4 + 1 + 4 px from the date to
          −, and 4 px from + to Stats. */
-      .time-rail::before, .tr-clock::before { left: -4px; right: -4px; }
+      .tr-clock::before { left: -4px; right: -4px; }
       #planetarium-speed-down::before { left: -5px; }
       #planetarium-speed-up::before { right: -2px; }
       .bar-stats::before { left: -2px; }

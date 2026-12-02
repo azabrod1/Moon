@@ -1009,6 +1009,8 @@
       transition: background 0.12s;
     }
     .menu-action:hover { background: rgba(255, 255, 255, 0.06); }
+    /* New Journey waiting for its second press: the row is the question. */
+    .menu-action.armed, .menu-action.armed:hover { background: var(--accent-dim); color: var(--t1); }
     /* A finger needs a bigger target than a pointer does. The rows grow, the
        type does not — the panel is already the tallest thing on a small phone,
        and it scrolls. */
@@ -1037,6 +1039,10 @@
       z-index: 21;
     }
     #observatory-panel.visible { display: block; }
+    /* ☰ and Tools cover the panel rather than close it: hidden (its layout
+       kept, its pointer and focus taken away) while either popover is up, and
+       back as it was when the popover closes, by whatever path. */
+    body.menu-panel-open #observatory-panel, body.tools-menu-open #observatory-panel { visibility: hidden; }
     .obs-eyebrow { display: flex; justify-content: space-between; align-items: center; }
     .obs-eyebrow b { font-size: 10px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--obs-t3); }
     .obs-close {
@@ -1439,9 +1445,10 @@
       color: var(--obs-t1); pointer-events: auto; cursor: pointer; font-family: var(--font); white-space: nowrap;
     }
     .shud-trackpill:hover { color: var(--obs-t1); border-color: rgba(var(--accent-rgb), 0.3); }
-    /* Under the open Look-at or places card the marker's text would read
-       through the glass. */
-    body.look-menu-open .shud-discnote, body.look-menu-open .shud-trackpill { visibility: hidden; }
+    /* Under the open Look-at or places card the markers and their text would
+       read through the glass. */
+    body.look-menu-open .shud-discnote, body.look-menu-open .shud-trackpill,
+    body.look-menu-open .shud-brackets, body.look-menu-open .shud-reticle { visibility: hidden; }
     .shud-trackpill i { font-style: normal; color: var(--obs-accent); font-size: 12px; letter-spacing: 0; }
     /* One top row: the way out, where you stand, and the Observatory. */
     .shud-tr {
@@ -2442,7 +2449,13 @@
       z-index: 100;
       transition: opacity 0.8s ease;
     }
-    #loading-screen.hidden { opacity: 0; pointer-events: none; }
+    /* Lifting, the words fade out first (0.15 s) while the black still covers
+       the scene, and only then the black (0.8 s), so the loader's text never
+       sits over the welcome card that waits under it. Both are on the .hidden
+       rules alone: a boot error takes .hidden off, and its message must show
+       at once. */
+    #loading-screen.hidden { opacity: 0; pointer-events: none; transition: opacity 0.8s ease 0.15s; }
+    #loading-screen.hidden h1, #loading-screen.hidden p { opacity: 0; transition: opacity 0.15s ease-out; }
     #loading-screen h1 { font-family: var(--font); font-size: 40px; font-weight: 200; letter-spacing: 12px; color: var(--text-primary); text-transform: uppercase; }
     #loading-screen p { font-family: var(--font); font-size: 13px; color: var(--text-dim); margin-top: 12px; letter-spacing: 2px; }
 
@@ -3247,6 +3260,15 @@
     }
     .help-section p + p { margin-top: 6px; }
     .help-section em { color: var(--text-secondary); font-style: normal; }
+    /* Help is written for the hand on the device: a pointer's words by
+       default, a finger's where there is no hover and the pointer is coarse
+       (the condition the touch flight zone shows by). Each is a span inside
+       the same sentence or paragraph, so the copy around it reads either way. */
+    .help-touch { display: none; }
+    @media (hover: none) and (pointer: coarse) {
+      .help-pointer { display: none; }
+      .help-touch { display: inline; }
+    }
     /* Reuse the action cluster's real glyph artwork in help copy instead of
        platform-dependent emoji, keeping the reference visually exact. */
     .help-glyph {
@@ -4768,6 +4790,9 @@
     body.system-map-active #planetarium-btn-autopilot.act-wide .act-glyph { width: 20px; height: 20px; }
     body.system-map-active #planetarium-btn-autopilot .autopilot-lbl { display: none; }
 
+    /* It floats over the body it offers, often a bright disc, so it wears the
+       panels' dark glass and the bright text rather than the cluster's clear
+       glass: its label reads at 4.5:1 or better over a sunlit Venus or Moon. */
     #planetarium-btn-land {
       position: fixed;
       left: 50%;
@@ -4778,8 +4803,17 @@
       pointer-events: auto;
       min-height: 36px;
       bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+      background: var(--panel-bg);
+      color: var(--t1);
       border-color: rgba(var(--accent-rgb), 0.25);
     }
+    #planetarium-btn-land:hover { background: rgba(16, 20, 28, 0.66); color: var(--t1); border-color: rgba(var(--accent-rgb), 0.5); }
+    /* Leave names the body it stands on, and once the view zooms in it sits
+       over that body's lit disc, so it wears the same dark glass and bright
+       text; the cluster's icon buttons keep their clear glass. */
+    #planetarium-btn-leave { background: var(--panel-bg); color: var(--t1); }
+    #planetarium-btn-leave:hover { background: rgba(16, 20, 28, 0.66); border-color: rgba(255, 255, 255, 0.14); }
+    #planetarium-btn-leave:disabled:hover { background: var(--panel-bg); border-color: var(--line); }
 
     /* ============================================= */
     /* MOBILE RESPONSIVE                             */
@@ -4821,6 +4855,28 @@
       .time-rail-wrap { min-width: 112px; }
       .time-rail { height: 20px; }
       .tr-clock .d { font-size: 10.5px; }
+      /* A finger's target, larger than the drawn control. Each control
+         grows an invisible ::before into the dead space around it, up to the
+         bar's inner edges and halfway to its neighbour, so no two targets
+         overlap and the bar keeps its look: the rail up to the bar's top and
+         the date down to its bottom (the two are stacked and do different
+         things, so neither grows into the other); the date out to .bar-time's
+         edges too, but not the rail, whose ends are its slowest and fastest
+         detents, so a tap that just missed − must not warp the clock; −, +
+         and Stats to the bar's inner edges, about 44 tall, and sideways to
+         share the gaps (13 px from the date to −, 6 px from + to Stats); the
+         cluster's buttons 3 px all round, which leaves 1 px between
+         neighbours. */
+      .time-rail::before, .tr-clock::before, #planetarium-speed-down::before,
+      #planetarium-speed-up::before, .bar-stats::before, #planetarium-actions .act-btn::before {
+        content: ''; position: absolute;
+      }
+      .time-rail::before { top: -6px; bottom: 0; left: 0; right: 0; }
+      .tr-clock::before { top: 0; bottom: -5px; left: -6px; right: -6px; }
+      #planetarium-speed-down, #planetarium-speed-up, .bar-stats { position: relative; }
+      #planetarium-speed-down::before { top: -8px; bottom: -8px; left: -7px; right: -3px; }
+      #planetarium-speed-up::before, .bar-stats::before { top: -8px; bottom: -8px; left: -3px; right: -3px; }
+      #planetarium-actions .act-btn::before { inset: -3px; }
       .time-panel { width: calc(100vw - 20px); }
       .tp-seg button { width: 52px; height: 40px; }
       .tp-trail { height: 40px; }
@@ -4900,7 +4956,8 @@
       }
       .historic-btn {
         flex: 1 1 0;
-        min-height: 26px;
+        /* A finger's target: the mission's Exit, Previous and Next. */
+        min-height: 44px;
         padding: 4px 6px;
         font-size: 10px;
         border-radius: 5px;
@@ -4932,6 +4989,12 @@
       .tr-clock { padding-left: 2px; padding-right: 2px; }
       .tr-clock .d { font-size: 10px; }
       .time-rail-wrap { min-width: 100px; }
+      /* The hit slop shares the narrower gaps: 4 + 1 + 4 px from the date to
+         −, and 4 px from + to Stats. */
+      .tr-clock::before { left: -4px; right: -4px; }
+      #planetarium-speed-down::before { left: -5px; }
+      #planetarium-speed-up::before { right: -2px; }
+      .bar-stats::before { left: -2px; }
     }
 
     /* ===== Observatory mobile chrome ===== */
@@ -5636,16 +5699,20 @@
           <div class="planetarium-help-body">
             <p class="help-lead">Everything you see is in its real place. Planets, moons, and the stars match the actual sky for the date on screen, at real scale.</p>
             <section class="help-section">
+              <h4>Flying</h4>
+              <p><span class="help-pointer"><kbd>A</kbd> and <kbd>D</kbd> (or <kbd>&larr;</kbd> and <kbd>&rarr;</kbd>) turn the ship, <kbd>&uarr;</kbd> and <kbd>&darr;</kbd> tip its nose up and down, and <kbd>W</kbd> and <kbd>S</kbd> speed it up and slow it down. <strong>&minus;</strong> and <strong>+</strong> on the bottom bar set the speed too. Drag to look around the ship; steer and the camera swings back behind you. <kbd>Space</kbd> pauses.</span><span class="help-touch">Touch and hold the sky and the ship turns toward your finger: the further from the middle, the harder it turns. <strong>&minus;</strong> and <strong>+</strong> on the bottom bar set the speed. Or switch on <em>Gyro steer</em> in the menu and steer by tilting the phone.</span></p>
+            </section>
+            <section class="help-section">
               <h4>Two speeds</h4>
               <p>You can fly up to 20c between planets. The moment you enter a planet's system, the ship throttles way down so you don't blast straight through it. Want to stay fast? Flip <em>Slower near planets</em> off in the menu.</p>
             </section>
             <section class="help-section">
               <h4>Go anywhere (<svg class="help-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(42 10 10)"><path fill-rule="evenodd" fill="currentColor" stroke="none" d="M10 1.4 C 8.1 3.4 7.1 6.3 7.1 9.5 L 7.1 14.2 C 7.1 14.75 7.5 15.1 8.05 15.1 L 11.95 15.1 C 12.5 15.1 12.9 14.75 12.9 14.2 L 12.9 9.5 C 12.9 6.3 11.9 3.4 10 1.4 Z M10 5.45 a1.65 1.65 0 1 1 0 3.3 a1.65 1.65 0 0 1 0 -3.3 Z M10 6.25 a0.85 0.85 0 1 1 0 1.7 a0.85 0.85 0 0 1 0 -1.7 Z"></path><path fill="currentColor" stroke="none" d="M7.1 10.6 C 5.6 11.5 4.6 13.1 4.3 15.0 C 4.25 15.4 4.6 15.7 5.0 15.55 L 7.1 14.7 Z"></path><path fill="currentColor" stroke="none" d="M12.9 10.6 C 14.4 11.5 15.4 13.1 15.7 15.0 C 15.75 15.4 15.4 15.7 15.0 15.55 L 12.9 14.7 Z"></path><path fill="currentColor" stroke="none" d="M10 19.2 C 9.0 18.0 8.55 17.0 8.75 16.0 L 11.25 16.0 C 11.45 17.0 11.0 18.0 10 19.2 Z"></path></g></svg> Teleport)</h4>
-              <p>The <svg class="help-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(42 10 10)"><path fill-rule="evenodd" fill="currentColor" stroke="none" d="M10 1.4 C 8.1 3.4 7.1 6.3 7.1 9.5 L 7.1 14.2 C 7.1 14.75 7.5 15.1 8.05 15.1 L 11.95 15.1 C 12.5 15.1 12.9 14.75 12.9 14.2 L 12.9 9.5 C 12.9 6.3 11.9 3.4 10 1.4 Z M10 5.45 a1.65 1.65 0 1 1 0 3.3 a1.65 1.65 0 0 1 0 -3.3 Z M10 6.25 a0.85 0.85 0 1 1 0 1.7 a0.85 0.85 0 0 1 0 -1.7 Z"></path><path fill="currentColor" stroke="none" d="M7.1 10.6 C 5.6 11.5 4.6 13.1 4.3 15.0 C 4.25 15.4 4.6 15.7 5.0 15.55 L 7.1 14.7 Z"></path><path fill="currentColor" stroke="none" d="M12.9 10.6 C 14.4 11.5 15.4 13.1 15.7 15.0 C 15.75 15.4 15.4 15.7 15.0 15.55 L 12.9 14.7 Z"></path><path fill="currentColor" stroke="none" d="M10 19.2 C 9.0 18.0 8.55 17.0 8.75 16.0 L 11.25 16.0 C 11.45 17.0 11.0 18.0 10 19.2 Z"></path></g></svg> button up top opens the deck: every planet and moon, one tap each. The tab decides what the tap does &mdash; <strong>Teleport</strong> drops you right next to the body, <strong>Autopilot</strong> flies you there (grab the controls and it lets go), and <strong>Observatory</strong> lands you on it. Type to search instead of scrolling.</p>
+              <p>The <svg class="help-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(42 10 10)"><path fill-rule="evenodd" fill="currentColor" stroke="none" d="M10 1.4 C 8.1 3.4 7.1 6.3 7.1 9.5 L 7.1 14.2 C 7.1 14.75 7.5 15.1 8.05 15.1 L 11.95 15.1 C 12.5 15.1 12.9 14.75 12.9 14.2 L 12.9 9.5 C 12.9 6.3 11.9 3.4 10 1.4 Z M10 5.45 a1.65 1.65 0 1 1 0 3.3 a1.65 1.65 0 0 1 0 -3.3 Z M10 6.25 a0.85 0.85 0 1 1 0 1.7 a0.85 0.85 0 0 1 0 -1.7 Z"></path><path fill="currentColor" stroke="none" d="M7.1 10.6 C 5.6 11.5 4.6 13.1 4.3 15.0 C 4.25 15.4 4.6 15.7 5.0 15.55 L 7.1 14.7 Z"></path><path fill="currentColor" stroke="none" d="M12.9 10.6 C 14.4 11.5 15.4 13.1 15.7 15.0 C 15.75 15.4 15.4 15.7 15.0 15.55 L 12.9 14.7 Z"></path><path fill="currentColor" stroke="none" d="M10 19.2 C 9.0 18.0 8.55 17.0 8.75 16.0 L 11.25 16.0 C 11.45 17.0 11.0 18.0 10 19.2 Z"></path></g></svg> button up top opens the deck: every planet and moon, one tap each. The tab decides what the tap does. <strong>Teleport</strong> drops you right next to the body, still flying past it. <span class="help-pointer">Press <kbd>Space</kbd> to hold there</span><span class="help-touch">Tap the time slider's knob to hold there</span>, or tap <strong>&minus;</strong> to slow down. <strong>Autopilot</strong> flies you there (grab the controls and it lets go), and <strong>Observatory</strong> lands you on it. Type to search instead of scrolling.</p>
             </section>
             <section class="help-section">
               <h4>Landing</h4>
-              <p>Get close to a body and a <strong>Land on…</strong> button appears on its own. Drag to look around. <strong>Leave</strong> (or Esc) puts you back in the ship.</p>
+              <p>Get close to a body and a <strong>Land on…</strong> button appears on its own. Drag to look around. <strong>Leave</strong><span class="help-pointer"> (or Esc)</span> puts you back in the ship.</p>
             </section>
             <section class="help-section">
               <h4>Stand on a world (<svg class="help-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.15 8.11 L12.68 3.17 L14.12 6.03 L5.05 9.89 Z"></path><path d="M11.9 3.75 L13.15 6.35"></path><path d="M4.5 9.05 L3.1 9.75"></path><path d="M9.4 8.2 L9.0 15.6 M9.0 15.6 L6.7 17.8 M9.0 15.6 L11.3 17.8"></path></svg> Observatory)</h4>
@@ -5653,15 +5720,15 @@
             </section>
             <section class="help-section">
               <h4>Watch the orbits run</h4>
-              <p>Click the date on the bottom bar. Speed time up and you can actually watch planets trace their orbits and moons circle their hosts. Pause, reverse, or jump to any UTC moment. <kbd>Space</kbd> pauses everything at once &mdash; the clock and the ship &mdash; and a second press resumes.</p>
+              <p><span class="help-pointer">Click</span><span class="help-touch">Tap</span> the date on the bottom bar. Speed time up and you can actually watch planets trace their orbits and moons circle their hosts. Pause, reverse, or jump to any UTC moment. <span class="help-pointer"><kbd>Space</kbd> pauses everything at once &mdash; the clock and the ship &mdash; and a second press resumes.</span><span class="help-touch">A tap on the time slider's knob pauses everything at once &mdash; the clock and the ship &mdash; and a second tap resumes.</span></p>
             </section>
             <section class="help-section">
-              <h4>The whole system at once (<kbd>M</kbd>)</h4>
-              <p>Press <kbd>M</kbd>, or pick <strong>System map</strong> under the Tools button, for a map of the solar system with your ship on it, running on the same clock &mdash; speed time up and everything wheels around the Sun. Drag to turn the view, scroll to zoom, and switch between a compressed layout and true distances. <kbd>M</kbd> or Esc drops you back into the ship.</p>
+              <h4>The whole system at once<span class="help-pointer"> (<kbd>M</kbd>)</span></h4>
+              <p><span class="help-pointer">Press <kbd>M</kbd>, or pick <strong>System map</strong> under the Tools button,</span><span class="help-touch">Pick <strong>System map</strong> under the Tools button</span> for a map of the solar system with your ship on it, running on the same clock &mdash; speed time up and everything wheels around the Sun. Drag to turn the view, <span class="help-pointer">scroll</span><span class="help-touch">pinch</span> to zoom, and switch between a compressed layout and true distances. <span class="help-pointer"><kbd>M</kbd> or Esc drops you back into the ship.</span><span class="help-touch">The &times; in the corner drops you back into the ship.</span></p>
             </section>
             <section class="help-section">
               <h4>Tools</h4>
-              <p>The Tools button holds the system map and the side quests. <strong>How many fit?</strong> pours one world into another and counts. <strong>Look inside</strong> cuts a world open: its layers at their real depths, glowing with their own heat, and a key that says what each is made of and how well we know it. Hover a layer to see it, click to read about it, and open any claim to see the evidence and how its score is made. <strong>Temperature</strong> swaps the materials for the heat, on that world's own scale; hatching means nobody knows. Where two models fit the data, both are there to switch between. The Sun is there too, from its fusion core out to the photosphere. Pick any planet or moon from its chip, or use <strong>Look inside</strong> on a body's map card. <strong>Leave</strong> (or Esc) puts you back exactly where you were.</p>
+              <p>The Tools button holds the system map and the side quests. <strong>How many fit?</strong> pours one world into another and counts. <strong>Look inside</strong> cuts a world open: its layers at their real depths, glowing with their own heat, and a key that says what each is made of and how well we know it. <span class="help-pointer">Hover a layer to see it, click to read about it,</span><span class="help-touch">Tap a layer to read about it,</span> and open any claim to see the evidence and how its score is made. <strong>Temperature</strong> swaps the materials for the heat, on that world's own scale; hatching means nobody knows. Where two models fit the data, both are there to switch between. The Sun is there too, from its fusion core out to the photosphere. Pick any planet or moon from its chip, or use <strong>Look inside</strong> on a body's map card. <strong>Leave</strong><span class="help-pointer"> (or Esc)</span> puts you back exactly where you were.</p>
             </section>
             <p class="help-signoff">Have fun out there.</p>
           </div>
@@ -6010,7 +6077,7 @@
 
       <!-- Proximity land button (shown when near a body) -->
       <button class="act-btn" id="planetarium-btn-land" style="display:none" data-glass>
-        Land on <span id="land-body-name"></span>
+        <span class="act-lbl">Land on <span id="land-body-name"></span></span>
       </button>
 
       <!-- Unified bottom bar -->

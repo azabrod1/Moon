@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterDeckRows, groupDeckBodies, observeArrivalAction } from './deckLogic';
+import { filterDeckRows, groupDeckBodies, observeArrivalAction, pickDeckRow } from './deckLogic';
 import type { DeckRow } from './deckLogic';
 import { PLANETARIUM_BODIES } from './planets/planetData';
 import { MOONS } from './planets/moonData';
@@ -43,6 +43,49 @@ describe('filterDeckRows', () => {
   it('no match hides everything; a moonless planet matches alone', () => {
     expect(visible('xyzzy')).toEqual([]);
     expect(visible('mercury')).toEqual(['Mercury']);
+  });
+});
+
+describe('pickDeckRow', () => {
+  // The Travel tab's rows as the deck builds them: the Sun, then each planet
+  // with its moons, in catalog order.
+  const ROWS: DeckRow[] = [
+    { name: 'Sun' },
+    ...groupDeckBodies(PLANETARIUM_BODIES, MOONS).flatMap((group) => [
+      { name: group.planet.name },
+      ...group.moons.map((moon) => ({ name: moon.name, parent: moon.parentPlanet })),
+    ]),
+  ];
+  const pick = (query: string) => {
+    const i = pickDeckRow(query, ROWS, filterDeckRows(query, ROWS));
+    return i >= 0 ? ROWS[i].name : null;
+  };
+
+  it('takes the body typed, not the planet heading its row group', () => {
+    expect(pick('moon')).toBe('Moon');
+    expect(pick('titan')).toBe('Titan');
+    expect(pick('charon')).toBe('Charon');
+  });
+
+  it('puts an exact name before a longer one that contains it', () => {
+    expect(pick('io')).toBe('Io');
+    expect(pick('mars')).toBe('Mars');
+  });
+
+  it('takes a prefix match when nothing is exact', () => {
+    expect(pick('sat')).toBe('Saturn');
+    expect(pick('TITANI')).toBe('Titania');
+  });
+
+  it('takes the first row for an empty query, and nothing when nothing is kept', () => {
+    expect(pick('')).toBe('Sun');
+    expect(pick('   ')).toBe('Sun');
+    expect(pick('xyzzy')).toBeNull();
+  });
+
+  it('only picks a row the filter keeps', () => {
+    const keep = ROWS.map((row) => row.name !== 'Moon' && row.name === 'Earth');
+    expect(ROWS[pickDeckRow('moon', ROWS, keep)].name).toBe('Earth');
   });
 });
 

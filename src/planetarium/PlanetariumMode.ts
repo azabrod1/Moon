@@ -25,7 +25,7 @@ import {
 import type { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { PlayerShip, type ShipOverride, type ShipProfile } from './PlayerShip';
 import { hazeCacheGpuBytes, sessionHazeCacheWarmup, type HazeCacheSubject } from '../app/hazeCache';
-import { PlanetLabels, pickBodyAtPointer, type PickCandidate } from './PlanetLabels';
+import { PlanetLabels, pickBodyAtPointer, type ForegroundSphere, type PickCandidate } from './PlanetLabels';
 import { PlanetariumStore, POSITION_MODEL, createDefaultPlanetariumState, type PlanetariumState, type LandedTarget, type LabelDistancesMode, type RideAnchor } from './PlanetariumStore';
 import { anchoredShipPositionAU, migrateLegacyJourney, rideAnchorFor } from './saveAnchor';
 import { solarExposureTarget } from './solarExposure';
@@ -38,6 +38,7 @@ import {
   SUN_POLE_RA_DEG,
   type PlanetData,
   LIGHT_SPEED_AU_PER_S,
+  LIGHT_SPEED_KM_PER_S,
 } from './planets/planetData';
 import { applySunGlowTier, createAtmosphereMaterial, createMoonMeshes, lodMeasurementRelevant, markStreamedGround, prebuildGeometryStep, setWarmEligibleMoonParents, sphereWidthSegments, upgradeGeometryOnApproach, wantsGeometryPrebuild, ATMOSPHERES, ATMOSPHERE_SHELL_SCALES, type MoonMesh, type PlanetMesh } from './PlanetFactory';
 import { PLANET_TEXTURE_FILES, SwapSlot, abandonDiscretionaryRelease, abandonReleaseWithoutReason, handBackFor, appliedNormalHeldBytes, appliedTierHeldBytes, armArrivalWarmGoal, arrivalUpgradeTier, arrivalWarmGoalsExpired, bindKtx2TierLoader, bindTierAdmission, canAttempt, cancelTextureUpgrade, disarmArrivalWarmGoal, earnedUpgradeTier, expireTierRelease, ladderMapReferenceWidth, materialColorMap, needsUpgradeCover, normalUpgradePending, pumpArrivalWarmGoal, reachableTopTier, releaseCandidate, releaseExpired, releaseOffer, resolveTierFile, resolveUpgradeTier, tierUploadBytes, trackReleaseBand, upgradeComplete, upgradeNormalOnApproach, upgradeTextureOnApproach, UPGRADE_TRIGGER_FRACTION, type HandBack, type NormalUpgrade, type TextureUpgrade, type TierAdmission } from './world/textureLadder';
@@ -404,13 +405,13 @@ import {
 } from './world/surfaceDensity';
 import { applyLensShaderUniforms, type LensShaderUniforms } from '../shared/three/lensShader';
 import { setPointEnergyPixelRatio } from '../shared/three/pointEnergy';
-import { isPhoneViewport, onSafeAreaChange, safeAreaInsets, setText, type SafeAreaInsets } from '../shared/dom';
+import { isPhoneViewport, onPhoneViewportChange, onSafeAreaChange, safeAreaInsets, setText, type SafeAreaInsets } from '../shared/dom';
 import { Constellations } from './Constellations';
 import { snapConstellations } from './data/constellationGeometry';
 import { getMoonsByPlanet, MOONS, type MoonData } from './planets/moonData';
 import { RideFrame, RIDE_MOON_FULL_RADII, moonRideOffAU, relativeBodyVelocity, RIDE_PLANET_OFF_FACTOR } from './rideFrame';
 import { RING_CONFIGS, type RingStyle } from './planets/rings';
-import { filterDeckRows, groupDeckBodies, observeArrivalAction, type DeckRow } from './deckLogic';
+import { filterDeckRows, groupDeckBodies, observeArrivalAction, pickDeckRow, type DeckRow } from './deckLogic';
 import {
   advanceBodyCap,
   autopilotAimBlend,
@@ -631,6 +632,20 @@ import { setSegmentOffered, setSegmentValue, wireSegmented } from './ui/Segmente
 
 /** How long a context-restore re-warm may keep the late-link check muted. */
 const REWARM_MUTE_MAX_MS = 15_000;
+
+/** How long ☰ New Journey waits for its second press before it disarms. */
+const NEW_JOURNEY_ARM_MS = 3000;
+/** The occluders before any label pass has collected them: none. */
+const NO_FOREGROUND_SPHERES: readonly ForegroundSphere[] = [];
+
+/** The ☰ Label distances row's value. A pointer reveals a label's distance
+ *  line by hovering it, a finger by tapping it; the two are told apart by the
+ *  media condition Help's copy switches on (no hover, a coarse pointer). The
+ *  markup's default is overwritten when the preferences are applied at boot. */
+function labelDistancesText(mode: LabelDistancesMode): string {
+  if (mode === 'always') return 'Always';
+  return window.matchMedia('(hover: none) and (pointer: coarse)').matches ? 'On tap' : 'On hover';
+}
 
 /** The fastest clock, in simulated seconds a second, under which the view
  *  counts as still for comparing two GPU clock readings seconds apart: at a
@@ -2286,16 +2301,21 @@ export class PlanetariumMode {
   );
   // Whether the chart's control panel is folded down to its glyph chip right
   // now, and what the next map open should show.
-  // Two fields because they answer different questions: a dismissal folds the
-  // panel away without speaking for the user, and only the collapse control
-  // itself banks a preference. NOT to be confused with mapRestorePanel above,
-  // which is about the OBSERVATORY panel.
+  // Separate fields because they answer different questions: a dismissal
+  // folds the panel away without speaking for the user, and only the collapse
+  // control itself banks a preference. NOT to be confused with mapRestorePanel
+  // above, which is about the OBSERVATORY panel.
   private mapPanelCollapsed = false;
-  private mapPanelCollapsedPref = false;
-  // Whether the first map of the session has decided the panel's opening
-  // shape yet. It cannot be decided before then: the answer depends on which
-  // layout the panel lays out in, and that is a measurement.
-  private mapPanelSeeded = false;
+  // The banked shape, one per layout: the phone's bottom sheet and the wide
+  // window's corner panel are different instruments, so a fold banked on one
+  // never speaks for the other. Null until the user folds or opens the panel
+  // in that layout; until then the layout's default holds (mapPanelPrefNow).
+  private mapPanelPref: { phone: boolean | null; wide: boolean | null } = { phone: null, wide: null };
+  // The layout the open map's panel was last shaped for. A resize reshapes
+  // the panel only when the layout itself changes (a rotation, a window
+  // dragged across the breakpoint), never when a phone's browser bar resizes
+  // the page under a panel the user opened.
+  private mapLayoutPhone = false;
   // Whether the gesture guide stands open beside the panel. Reset whenever
   // the panel folds away or the map closes: a rung of the Esc cascade answers
   // this flag, and it must never fire for a card nobody can see.
@@ -2657,8 +2677,19 @@ export class PlanetariumMode {
   /** Set when a tool was entered from a map card, so leaving it reopens the map. */
   private reopenMapAfterTool = false;
   private deferredResumePromptState: PlanetariumState | null = null;
+  /** "Welcome back" holds the restored journey still until it is answered:
+   *  the ship stopped and the clock paused from the restore on (the load
+   *  runs on under the loader before the prompt shows), and both given back
+   *  on Resume. The two flags are what the journey had, so a save made
+   *  meanwhile stores it as the user left it. */
+  private resumePromptHold = false;
+  private resumeShipAfterPrompt = false;
+  private resumeTimeAfterPrompt = false;
   private resumeShipAfterMenu = false;
   private resumeTimeAfterMenu = false;
+  /** The disarm timer of an armed ☰ New Journey row; null while it is not
+   *  armed (armNewJourney). */
+  private newJourneyArmTimer: ReturnType<typeof setTimeout> | null = null;
   private resumeShipAfterHelp = false;
   private resumeTimeAfterHelp = false;
   /** Live guided-tutorial state; null when idle. The generation token is the
@@ -2738,12 +2769,25 @@ export class PlanetariumMode {
 
   private closeMenuPanel() {
     if (!this.menuPanel.isOpen()) return;
+    this.armNewJourney(false);
     this.menuPanel.hide();
     if (this.resumeShipAfterMenu) this.player.moving = true;
     if (this.resumeTimeAfterMenu) this.timeState.paused = false;
     this.updateTimeUI();
     this.resumeShipAfterMenu = false;
     this.resumeTimeAfterMenu = false;
+  }
+
+  /** Arm or disarm ☰ New Journey's row. Armed, it reads as the question and
+   *  takes the next press as the answer for NEW_JOURNEY_ARM_MS, then quietly
+   *  goes back to its name. */
+  private armNewJourney(armed: boolean) {
+    if (this.newJourneyArmTimer !== null) clearTimeout(this.newJourneyArmTimer);
+    this.newJourneyArmTimer = armed ? setTimeout(() => this.armNewJourney(false), NEW_JOURNEY_ARM_MS) : null;
+    const row = document.getElementById('planetarium-btn-new');
+    if (!row) return;
+    row.classList.toggle('armed', armed);
+    row.textContent = armed ? 'Tap again to start over' : 'New Journey';
   }
 
   /** Help or the first-run welcome: the entry surfaces, for every predicate
@@ -2952,6 +2996,10 @@ export class PlanetariumMode {
     // resize would never carry that: the corner chart re-places itself from
     // the new insets on its next rect check (shared/dom onSafeAreaChange).
     onSafeAreaChange((insets) => { this.safeInsets = insets; });
+    // The map's panel follows a change of layout (followMapLayout). onResize
+    // asks first; this catches the engines whose resize event still reads
+    // the old layout.
+    onPhoneViewportChange(() => this.followMapLayout());
     this.useBloom = useBloom;
     this.rendersThroughComposer = rendersThroughComposer;
     this.scenePixelRatio = scenePixelRatio;
@@ -3683,6 +3731,7 @@ export class PlanetariumMode {
         const journey = migrateLegacyJourney(savedState);
         this.restoreState(journey);
         this.deferredResumePromptState = journey;
+        this.holdForResumePrompt();
       } else if (savedState) {
         this.restoreState(migrateLegacyJourney(savedState));
       } else {
@@ -5175,10 +5224,16 @@ export class PlanetariumMode {
 
   async showDeferredResumePromptIfNeeded(): Promise<void> {
     const savedState = this.deferredResumePromptState;
-    if (!savedState || !this.active) return;
+    if (!savedState || !this.active) {
+      this.releaseResumePromptHold(true);
+      return;
+    }
 
     this.deferredResumePromptState = null;
     const shouldResume = await this.resumePrompt.ask(savedState);
+    // Resume (or a deactivation that gave the prompt up) carries on with the
+    // journey as it was left; New Journey replaces it below.
+    this.releaseResumePromptHold(shouldResume || !this.active);
     if (!this.active || shouldResume) return;
 
     this.observatoryExcursion = null;
@@ -5189,6 +5244,30 @@ export class PlanetariumMode {
     this.restoreState(createDefaultPlanetariumState());
     this.pointTowardMercury();
     this.showIntroText();
+  }
+
+  /** Stop the restored ship and pause its clock while "Welcome back" waits. */
+  private holdForResumePrompt() {
+    this.resumeShipAfterPrompt = this.player.moving;
+    this.resumeTimeAfterPrompt = !this.timeState.paused;
+    this.player.moving = false;
+    this.timeState.paused = true;
+    this.resumePromptHold = true;
+    this.updateTimeUI();
+  }
+
+  /** End the hold. `restore` gives the ship and the clock back as the
+   *  journey had them; without it the caller is replacing the journey. */
+  private releaseResumePromptHold(restore: boolean) {
+    if (!this.resumePromptHold) return;
+    this.resumePromptHold = false;
+    if (restore) {
+      if (this.resumeShipAfterPrompt) this.player.moving = true;
+      if (this.resumeTimeAfterPrompt) this.timeState.paused = false;
+    }
+    this.resumeShipAfterPrompt = false;
+    this.resumeTimeAfterPrompt = false;
+    this.updateTimeUI();
   }
 
   deactivate(): void {
@@ -5243,6 +5322,10 @@ export class PlanetariumMode {
     // teardown below (excursion drop, landed exit, save) then applies to the
     // restored journey exactly as it would for a non-tutorialing player.
     if (this.tutorial) this.stopTutorial({ restore: true, sync: true });
+    // An unanswered "Welcome back" leaves with the journey as it was: the
+    // ship and the clock go back before the save below, since the cancel
+    // resolves the prompt only after this method has returned.
+    this.releaseResumePromptHold(true);
     this.resumePrompt.cancel();
     this.bottomBar.closeStats();
     this.bottomBar.closeTime();
@@ -5431,6 +5514,8 @@ export class PlanetariumMode {
     // and the page's own full screen puts the status bar over the page.
     this.safeInsets = safeAreaInsets();
     this.onScenePixelRatioChanged();
+    // Before the panel is measured below, so the labels dodge its new shape.
+    this.followMapLayout();
     // A resize can carry the layout across the breakpoint, and the phone
     // invariant — the expanded sheet and the body card are never up together —
     // is otherwise enforced only on the edges that OPEN one of them. A window
@@ -5817,12 +5902,14 @@ export class PlanetariumMode {
       this.runBodyLabelPipeline(undefined, this.isMarkerBehindShip);
     }
 
-    // Update constellation labels
+    // Update constellation labels, hidden behind the bodies the pipeline
+    // above just collected.
     if (this.constellations && this.showConstellations && !mapOpen && willDraw) {
       this.constellations.updateLabels(
         this.camera,
         this.renderer.domElement.clientWidth,
         this.renderer.domElement.clientHeight,
+        this.planetLabels?.foregroundSpheres ?? NO_FOREGROUND_SPHERES,
       );
     }
 
@@ -6777,12 +6864,18 @@ export class PlanetariumMode {
    * moon labels, no reveal. Everything else in the layer stays hidden, as it
    * has been since the surface view hid it: a name printed on a disc there
    * covers the very thing the view is for.
+   *
+   * The occluder spheres are collected here too while constellations are on,
+   * even with the layer down: the constellation names are hidden behind
+   * the bodies by them.
    */
   private renderSurfacePlanetLabels(): void {
     const labels = this.planetLabels;
+    if (!labels || !this.solarSystem) return;
     // The container's display is syncWorldLabelContainers' alone; this pass
     // only places names, and none while the layer is down.
-    if (!labels || !this.solarSystem || this.planetLabelsContainerEl?.style.display === 'none') return;
+    const layerShown = this.planetLabelsContainerEl?.style.display !== 'none';
+    if (!layerShown && !(this.showConstellations && this.constellations)) return;
     const scenePositions = this.ensurePickScenePositions();
     for (const planet of this.solarSystem.planets) {
       const slot = scenePositions.get(planet.data.name)!;
@@ -6792,6 +6885,7 @@ export class PlanetariumMode {
     }
     labels.collectForegroundSpheres(scenePositions, this.renderer, this.scenePixelRatio());
     this.collectDynamicOccluders();
+    if (!layerShown) return;
     labels.renderLabels(scenePositions, this.labelPlayerOrigin, this.renderer, {
       showMarkers: false,
       showLabels: true,
@@ -8087,7 +8181,11 @@ export class PlanetariumMode {
     // touch reveal still counting down. Everything else keeps the steady-state
     // cost at zero.
     const pickerWanted = !blocked && (this.hoverEligible || touchActive || gestureActive || this.hasPendingTap);
-    const runOccluders = this.showBodyLabels || this.showBodyMarkers || this.revealedBody !== null || pickerWanted;
+    // The constellation names are hidden behind bodies by these same
+    // spheres, so they keep the collection running with every label off.
+    const constellationNames = this.showConstellations && this.constellations !== null;
+    const runOccluders = this.showBodyLabels || this.showBodyMarkers || this.revealedBody !== null || pickerWanted
+      || constellationNames;
 
     if (runOccluders) {
       const scenePositions = this.ensurePickScenePositions();
@@ -10679,8 +10777,10 @@ export class PlanetariumMode {
     // keyboard while it's up: no shortcut — not the Esc cascade, not T/O/P, the
     // time keys, or Space — may act on the scene behind it (T otherwise opens
     // the deck under the prompt and Enter commits a real teleport). It resolves
-    // only through its own on-screen buttons.
-    if (this.resumePrompt.isVisible()) return;
+    // only through its own on-screen buttons. Its hold starts at the restore,
+    // before the prompt shows, and keys pressed under the loader meanwhile
+    // must not start the held ship or clock either.
+    if (this.resumePrompt.isVisible() || this.resumePromptHold) return;
 
     // Escape always works — even while typing in the deck search. In full
     // screen it reaches this cascade only where app/fullscreen.ts could lock
@@ -10969,7 +11069,7 @@ export class PlanetariumMode {
       // Mark a visit once inside the 10x-radius or collision interaction shell.
       if (dist < visitDist && !this.player.visitedPlanets.has(planet.data.name)) {
         this.player.visitedPlanets.add(planet.data.name);
-        this.notification.show(`Arrived at ${planet.data.name}! ${planet.data.description}`);
+        this.notification.show(`Arrived at ${bodyDisplayName(planet.data.name)}! ${planet.data.description}`);
       }
     }
   }
@@ -11106,13 +11206,13 @@ export class PlanetariumMode {
    *  script `moving` themselves — reviving under any of those fights them. */
   private reviveParkedShip() {
     if (this.player.moving) return;
-    if (this.menuPanel.isOpen() || this.isHelpOpen()) return;
+    if (this.menuPanel.isOpen() || this.isHelpOpen() || this.resumePromptHold) return;
     if (this.tutorial || this.isMissionActive()) return;
     this.player.moving = true;
   }
 
   private formatSystemSpeed(speedMultiplier: number): string {
-    const kmPerS = speedMultiplier * 299792.458;
+    const kmPerS = speedMultiplier * LIGHT_SPEED_KM_PER_S;
     if (kmPerS < 1000) return Math.round(kmPerS) + ' km/s';
     return Math.round(kmPerS / 1000) + 'k km/s';
   }
@@ -12994,6 +13094,9 @@ export class PlanetariumMode {
     // Both rows here are one tap from a mode switch that fetches a chunk.
     this.warmToolChunks();
     menu.classList.add('visible');
+    // The stylesheet hides the landed Observatory panel under the popover
+    // (index.html, #observatory-panel); closing the popover gives it back.
+    document.body.classList.add('tools-menu-open');
     // Anchor the card under the Tools button. Measured after .visible (a
     // display:none card has no width) and clamped to the viewport — on narrow
     // phones the button sits further left than the card can follow.
@@ -13026,6 +13129,7 @@ export class PlanetariumMode {
    *  surfaces go together and no caller has to learn about the second one. */
   private closeToolsMenu() {
     document.getElementById('tools-menu')?.classList.remove('visible');
+    document.body.classList.remove('tools-menu-open');
     this.insidePicker?.close();
   }
 
@@ -13332,14 +13436,27 @@ export class PlanetariumMode {
       // a false "saved" costs the user their journey.
       void this.store.saveState(this.getState()).then((saved) => {
         this.notification.show(
-          saved ? 'Game saved!' : "Couldn't save — storage is blocked or full",
+          saved ? 'Journey saved' : "Couldn't save — storage is blocked or full",
           { force: true },
         );
       });
     });
 
-    // New Journey button
+    // New Journey asks twice: the row sits right under Save, and the reset
+    // throws away what no undo could bring back (a tutorial or a mission it
+    // stops with it). The first press arms the row; the second, while armed,
+    // resets. Any other row pressed in ☰ disarms it, as does ☰ closing.
+    document.getElementById('planetarium-menu-panel')?.addEventListener('click', (e) => {
+      if (!(e.target as Element | null)?.closest('#planetarium-btn-new')) this.armNewJourney(false);
+    });
     document.getElementById('planetarium-btn-new')?.addEventListener('click', () => {
+      if (this.newJourneyArmTimer === null) {
+        this.armNewJourney(true);
+        return;
+      }
+      // ☰ closes before the reset: on its way out it hands back the clock and
+      // the ship it paused, which belong to the journey being thrown away.
+      this.closeMenuPanel();
       // The reset throws the journey away — a live tutorial with it (no restore:
       // the world resets underneath), and the excursion return pose too.
       this.stopTutorial({ restore: false, sync: true });
@@ -13483,7 +13600,11 @@ export class PlanetariumMode {
     };
     // One instrument at a time: opening the Stats card tucks the Observatory
     // panel back into its chip, with a brief pulse so the hop reads.
+    // ☰ yields to either instrument: it holds the clock it paused, so a Time
+    // panel opened beside it would show a clock its own controls cannot move.
+    // Closing it first hands the clock and the ship back.
     this.bottomBar.onStatsToggle = (open) => {
+      if (open) this.closeMenuPanel();
       if (open && this.observatoryPanel.isOpen()) {
         this.closeObservatoryPanel();
         this.pulseObservatoryChip();
@@ -13494,6 +13615,7 @@ export class PlanetariumMode {
     };
     // Opening the Time panel dismisses the map card (one instrument at a time).
     this.bottomBar.onTimeToggle = (open) => {
+      if (open) this.closeMenuPanel();
       if (open) this.dismissMapCard();
       this.standMapPanelDown(open);
     };
@@ -13586,7 +13708,7 @@ export class PlanetariumMode {
       this.savePreference(labelDistancesSetting, this.labelDistancesMode);
       this.applyBodyLabelVisibility();
       const label = document.getElementById('settings-label-distances-label');
-      if (label) label.textContent = this.labelDistancesMode === 'always' ? 'Always' : 'On hover';
+      if (label) label.textContent = labelDistancesText(this.labelDistancesMode);
       labelDistancesToggle.setAttribute('aria-pressed', String(this.labelDistancesMode === 'always'));
     });
 
@@ -13650,7 +13772,7 @@ export class PlanetariumMode {
     // is kept up to date while it is closed — a level from the URL or the DEV
     // bridge is read on the next open.
     this.menuPanel.wire({
-      onShow: () => { this.syncGraphicsPage(); this.syncDisplayPage(); },
+      onShow: () => { this.armNewJourney(false); this.syncGraphicsPage(); this.syncDisplayPage(); },
       onPageOpen: () => { this.syncGraphicsPage(); this.syncDisplayPage(); },
     });
 
@@ -13677,6 +13799,13 @@ export class PlanetariumMode {
     if (flightZone) {
       flightZone.addEventListener('pointerdown', (event) => {
         event.preventDefault();
+        // One finger steers: a second one down while the first is held is
+        // ignored, so a two-finger gesture never swings the steering to the
+        // newer touch. Held means still captured: a touch whose capture went
+        // without a pointerup reaching the zone cannot lock the next one out.
+        const held = this.activeFlightTouchId;
+        if (held !== null && held !== event.pointerId
+          && ((flightZone as HTMLElement).hasPointerCapture?.(held) ?? true)) return;
         (flightZone as HTMLElement).setPointerCapture?.(event.pointerId);
         this.activeFlightTouchId = event.pointerId;
         this.setFlightTouchFromPoint(event.clientX, event.clientY);
@@ -13698,6 +13827,7 @@ export class PlanetariumMode {
       flightZone.addEventListener('pointerup', clearFlightTouch);
       flightZone.addEventListener('pointercancel', clearFlightTouch);
       flightZone.addEventListener('pointerleave', clearFlightTouch);
+      flightZone.addEventListener('lostpointercapture', clearFlightTouch);
     }
 
     // The deck — cluster buttons open their tab; commits happen on the rows.
@@ -13786,6 +13916,10 @@ export class PlanetariumMode {
       this.closeSurfaceTargetMenu();
       this.closeSitePicker();
       this.closeToolsMenu();
+      // The bar's own panels too: a pointer press reaches them through the
+      // bar's outside-click closer, but T and O never click.
+      this.bottomBar.closeStats();
+      this.bottomBar.closeTime();
       this.setWorldLabelsVisible(false);
       if (search) search.value = '';
     }
@@ -14566,18 +14700,11 @@ export class PlanetariumMode {
     // it is a thing you open to read once.
     this.mapHelpOpen = false;
     this.mapHud.setHelpOpen(false);
-    // First map of the session: a phone opens with the sheet folded to its
-    // chip. Expanded it is two thirds of the screen and every drawn body
-    // sits behind it — the chart is what the screen is for, and a control
-    // panel over an empty patch of stars is not a map. The desktop panel is a
-    // corner instrument and opens standing. Seeded once, then it is the
-    // session's to remember.
-    if (!this.mapPanelSeeded) {
-      this.mapPanelSeeded = true;
-      this.mapHud.setPanelCollapsed(false);
-      this.mapPanelCollapsedPref = this.isPhoneLayout();
-    }
-    this.mapPanelCollapsed = this.mapPanelCollapsedPref;
+    // The panel opens in the shape this layout last banked, else in the
+    // layout's own default (mapPanelPrefNow), and onResize reshapes it if the
+    // layout changes while the map is open.
+    this.mapLayoutPhone = this.isPhoneLayout();
+    this.mapPanelCollapsed = this.mapPanelPrefNow();
     this.mapHud.setPanelCollapsed(this.mapPanelCollapsed);
     // The find-a-body list is the chart's roster gated by the camera's own
     // accept rule, so every row is a body the pick will actually reach; the
@@ -15551,15 +15678,42 @@ export class PlanetariumMode {
     return isPhoneViewport();
   }
 
+  /** A rotation, or a window dragged across the breakpoint, turns the map's
+   *  panel into the other layout's instrument, so it takes the shape that
+   *  layout remembers (unbanked: the layout chose it, not the user). Only on
+   *  a change of layout, so a phone's browser bar resizing the page never
+   *  refolds a panel the user opened. Called from onResize and from the
+   *  breakpoint's own change event (WebKit answers the media query for the
+   *  old layout during the resize event); whichever comes second finds
+   *  nothing to do. */
+  private followMapLayout(): void {
+    const phone = this.isPhoneLayout();
+    if (!this.isMapOpen() || phone === this.mapLayoutPhone) return;
+    this.mapLayoutPhone = phone;
+    this.setMapPanelCollapsed(this.mapPanelPrefNow(), { bank: false });
+  }
+
+  /** The shape the panel takes in the layout on screen now: what the user
+   *  last banked in this layout, else the layout's default. A phone folds
+   *  the sheet to its chip: expanded it is two thirds of the screen and every
+   *  drawn body sits behind it, and a control panel over an empty patch of
+   *  stars is not a map. A wide window's panel is a corner instrument and
+   *  stands. */
+  private mapPanelPrefNow(): boolean {
+    const phone = this.isPhoneLayout();
+    return this.mapPanelPref[phone ? 'phone' : 'wide'] ?? phone;
+  }
+
   /**
    * Fold the panel away, or bring it back. `bank` decides whether the session
-   * remembers it: only the explicit collapse control speaks for the user, so
-   * an Esc dismissal or the phone's card exclusion leaves the next map open
+   * remembers it, in the layout on screen now (mapPanelPref): only the
+   * explicit collapse control speaks for the user, so an Esc dismissal, the
+   * phone's card exclusion or a change of layout leaves the next map open
    * showing the panel exactly as before.
    */
   private setMapPanelCollapsed(collapsed: boolean, opts: { bank: boolean }): void {
     if (!this.isMapOpen()) return;
-    if (opts.bank) this.mapPanelCollapsedPref = collapsed;
+    if (opts.bank) this.mapPanelPref[this.isPhoneLayout() ? 'phone' : 'wide'] = collapsed;
     if (collapsed === this.mapPanelCollapsed) return;
     this.mapPanelCollapsed = collapsed;
     // Folding the panel takes the open guide with it: the fold is a step
@@ -16260,10 +16414,11 @@ export class PlanetariumMode {
     if (!list) return;
     const query = (document.getElementById('deck-search') as HTMLInputElement | null)?.value ?? '';
     const rows = Array.from(list.querySelectorAll<HTMLElement>('.pk-row'));
-    const keep = filterDeckRows(query, rows.map((row): DeckRow => ({
+    const deckRows = rows.map((row): DeckRow => ({
       name: row.dataset.name ?? '',
       parent: row.dataset.parent,
-    })));
+    }));
+    const keep = filterDeckRows(query, deckRows);
     let anyVisible = false;
     rows.forEach((row, i) => {
       row.style.display = keep[i] ? '' : 'none';
@@ -16273,6 +16428,15 @@ export class PlanetariumMode {
     if (empty) empty.style.display = anyVisible ? 'none' : 'block';
     for (const row of list.querySelectorAll('.pk-row.hl')) row.classList.remove('hl');
     this.deckHl = -1;
+    // A typed query marks the row Enter will take, so the list shows it
+    // before the press: the body whose own name matches best, never the
+    // planet kept above a matching moon as its group's header. The arrow
+    // keys move on from it.
+    if (!query.trim()) return;
+    const pick = pickDeckRow(query, deckRows, keep);
+    if (pick < 0) return;
+    const visible = rows.filter((_, i) => keep[i]);
+    this.setDeckHighlight(list, visible, visible.indexOf(rows[pick]));
   }
 
   private deckVisibleRows(list: HTMLElement): HTMLElement[] {
@@ -16286,17 +16450,24 @@ export class PlanetariumMode {
     if (!list) return;
     const rows = this.deckVisibleRows(list);
     if (!rows.length) return;
-    const i = Math.max(0, Math.min(rows.length - 1, this.deckHl + dir));
+    this.setDeckHighlight(list, rows, Math.max(0, Math.min(rows.length - 1, this.deckHl + dir)));
+  }
+
+  /** Mark visible row `i` as the highlight and scroll it into the list's view. */
+  private setDeckHighlight(list: HTMLElement, rows: HTMLElement[], i: number) {
     for (const row of list.querySelectorAll('.pk-row.hl')) row.classList.remove('hl');
-    rows[i].classList.add('hl');
-    this.deckHl = i;
     const row = rows[i];
+    if (!row) return;
+    row.classList.add('hl');
+    this.deckHl = i;
     const overshoot = row.offsetTop + row.offsetHeight - (list.scrollTop + list.clientHeight);
     if (overshoot > 0) list.scrollTop += overshoot + 6;
     if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop - 6;
   }
 
-  /** Enter commits the highlighted row, or the first visible one. */
+  /** Enter commits the highlighted row: the typed query's best match, which
+   *  filterDeckList marks, or the row the arrow keys moved to. With neither
+   *  (no query, no arrows), the first visible row. */
   private commitDeckHighlight() {
     const list = document.getElementById('deck-list');
     if (!list) return;
@@ -17666,6 +17837,11 @@ export class PlanetariumMode {
     if (this.isMissionActive()) return;
     const destination = this.getMoonJumpDestination(moon);
     if (!destination) return;
+    // A jump to a moon is a visit to its planet's system, counted here and
+    // silently: the planet's own first-visit toast fires inside ten planet
+    // radii, where many moons orbit (Io, Europa, Phobos, Rhea), and would
+    // replace "Jumped to" with the planet's name the moment the ship lands.
+    this.player.visitedPlanets.add(moon.parentPlanet);
     this.applyJumpDestination(destination, moon.name, options.notify !== false);
     // The engage-gated tracking look (cruiseAim.ts): weight is EXACTLY zero
     // at this arrival distance, so the teleport arrives in the settled chase
@@ -19801,10 +19977,13 @@ export class PlanetariumMode {
    *  the Stats card yields — then render, kick the upcoming-events search,
    *  and light the cluster chip. Tools closes too: every pointer path folds
    *  it via its full-screen catcher, but the O key arrives here directly and
-   *  would otherwise open the panel beneath the still-standing catcher. */
+   *  would otherwise open the panel beneath the still-standing catcher. ☰
+   *  closes as well (handing back the clock and ship it paused): the panel
+   *  would otherwise open beside it, or stay hidden under it. */
   private openObservatoryPanel() {
     this.closeSitePicker();
     this.closeToolsMenu();
+    this.closeMenuPanel();
     this.bottomBar.closeStats();
     this.observatoryPanel.show();
     this.renderObservatoryPanel();
@@ -19823,6 +20002,13 @@ export class PlanetariumMode {
   }
 
   private toggleObservatoryPanel() {
+    // ☰ and Tools hide an open panel without closing it, so the chip or O
+    // pressed under either is a request to see it: bring it forward (opening
+    // folds both popovers) rather than toggle the hidden panel shut.
+    if (this.menuPanel.isOpen() || this.isToolsMenuOpen()) {
+      this.openObservatoryPanel();
+      return;
+    }
     if (this.observatoryPanel.isOpen()) {
       this.closeObservatoryPanel();
     } else {
@@ -23401,12 +23587,17 @@ export class PlanetariumMode {
     // The spot picker's pin, after the orbit camera's final pose.
     this.updateSitePicker();
 
-    // Update constellation labels while landed
+    // Update constellation labels while landed, hidden behind the bodies
+    // and under a site's horizon. The orbit view's spheres come from the
+    // pipeline above; the surface view's from its own label pass, which runs
+    // after the surface camera re-pins, so these read the ones it collected
+    // last frame, from the pose the camera still holds here.
     if (this.constellations && this.showConstellations && !mapOpen && willDraw) {
       this.constellations.updateLabels(
         this.camera,
         this.renderer.domElement.clientWidth,
         this.renderer.domElement.clientHeight,
+        this.planetLabels?.foregroundSpheres ?? NO_FOREGROUND_SPHERES,
         this.surfaceSiteStanding ? this.siteBelowHorizon : undefined,
       );
     }
@@ -23480,11 +23671,15 @@ export class PlanetariumMode {
     // ship while they are up, and put both back when they close. A save made
     // meanwhile (Save sits in the menu; the autosave and the page-hide save
     // run under either) records them as they will be once the sheet closes,
-    // not as the sheet holds them.
+    // not as the sheet holds them. "Welcome back" holds them the same way
+    // until it is answered.
     const menuOpen = this.menuPanel.isOpen();
     const helpOpen = this.helpModal.isOpen();
-    const clockHeld = (menuOpen && this.resumeTimeAfterMenu) || (helpOpen && this.resumeTimeAfterHelp);
-    const shipHeld = (menuOpen && this.resumeShipAfterMenu) || (helpOpen && this.resumeShipAfterHelp);
+    const promptHold = this.resumePromptHold;
+    const clockHeld = (menuOpen && this.resumeTimeAfterMenu) || (helpOpen && this.resumeTimeAfterHelp)
+      || (promptHold && this.resumeTimeAfterPrompt);
+    const shipHeld = (menuOpen && this.resumeShipAfterMenu) || (helpOpen && this.resumeShipAfterHelp)
+      || (promptHold && this.resumeShipAfterPrompt);
     const journey: PlanetariumState = {
       positionAU: { x: this.player.posX, y: this.player.posY, z: this.player.posZ },
       headingRad: this.player.heading,
@@ -23569,7 +23764,7 @@ export class PlanetariumMode {
     this.showBodyMarkers = prefs.showBodyMarkers;
     this.applyBodyLabelVisibility();
     setText('settings-labels-label', this.showBodyLabels ? 'On' : 'Off');
-    setText('settings-label-distances-label', this.labelDistancesMode === 'always' ? 'Always' : 'On hover');
+    setText('settings-label-distances-label', labelDistancesText(this.labelDistancesMode));
     document.getElementById('settings-label-distances-toggle')
       ?.setAttribute('aria-pressed', String(this.labelDistancesMode === 'always'));
     setText('settings-markers-label', this.showBodyMarkers ? 'On' : 'Off');
@@ -24139,6 +24334,7 @@ export class PlanetariumMode {
       paused: this.timeState.paused,
       surfaceView: this.landedView === 'surface',
       helpOpen: this.isHelpOpen(),
+      resumePromptOpen: this.resumePromptHold,
       missionActive: this.isMissionActive(),
       tutorialActive: this.tutorial !== null,
     }));

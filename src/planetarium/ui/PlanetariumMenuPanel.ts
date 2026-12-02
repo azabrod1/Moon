@@ -48,6 +48,10 @@
  * is open stay the caller's job (PlanetariumMode): this class owns the panel's
  * own state and nothing about the scene behind it.
  *
+ * While the panel is open the body carries `menu-panel-open`, set on every
+ * open and close path here, so the stylesheet can hide a panel the popover
+ * covers (the landed Observatory panel) and give it back on close.
+ *
  * Escape is deliberately NOT wired here. The ☰ menu is out of the app's
  * Escape cascade — every other transient overlay is in it, and this one
  * auto-pauses the ship and the clock, so a stray Escape that closed it would
@@ -129,6 +133,7 @@ export class PlanetariumMenuPanel {
     const el = this.el();
     if (!el || el.classList.contains('visible')) return;
     el.classList.add('visible');
+    this.markBody();
     this.onShown();
   }
 
@@ -136,14 +141,21 @@ export class PlanetariumMenuPanel {
     const el = this.el();
     if (!el?.classList.contains('visible')) return;
     el.classList.remove('visible');
+    this.markBody();
     this.resetToRoot();
   }
 
   setVisible(visible: boolean): void {
     const wasOpen = this.isOpen();
     this.el()?.classList.toggle('visible', visible);
+    this.markBody();
     if (visible && !wasOpen) this.onShown();
     else if (!visible && wasOpen) this.resetToRoot();
+  }
+
+  /** The body's `menu-panel-open` follows the panel. */
+  private markBody(): void {
+    document.body.classList.toggle('menu-panel-open', this.isOpen());
   }
 
   isOpen(): boolean {

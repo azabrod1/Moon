@@ -183,7 +183,8 @@ export class SurfaceTargetMenu {
   private show(list: 'targets' | 'places'): void {
     this.shownList = list;
     this.rootEl?.classList.add('visible');
-    // The surface HUD's caption would read through the card's glass.
+    // The surface HUD's markers and their captions would read through the
+    // card's glass; the stylesheet hides them under this class.
     document.body.classList.add('look-menu-open');
     if (this.listEl) this.listEl.scrollTop = 0;
   }

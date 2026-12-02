@@ -32,6 +32,16 @@ export function isPhoneViewport(): boolean {
   return phoneQuery.matches;
 }
 
+/** Calls `listener` each time the viewport crosses the phone breakpoint, once
+ *  the media query itself has changed. A resize handler cannot always tell:
+ *  WebKit re-evaluates a long-lived MediaQueryList with the next rendering
+ *  update, after the resize event, so isPhoneViewport() read inside that
+ *  event can still answer for the old layout (a phone turned upright). */
+export function onPhoneViewportChange(listener: (phone: boolean) => void): void {
+  if (!phoneQuery) phoneQuery = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT_PX}px)`);
+  phoneQuery.addEventListener('change', (e) => listener(e.matches));
+}
+
 /** The bars the page is laid out under: the status bar, the home indicator,
  *  a notch or camera cutout — in CSS px, zero wherever the viewport has none. */
 export interface SafeAreaInsets {

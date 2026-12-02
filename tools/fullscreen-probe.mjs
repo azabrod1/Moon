@@ -42,7 +42,11 @@
 //                still (no resize event: the chart follows through
 //                shared/dom onSafeAreaChange, not the resize path), and
 //                again through a rotation; captured with the insets on. Read
-//                on `?debug=1` with `__moon.viewport()`.
+//                on `?debug=1` with `__moon.viewport()`. The system map's
+//                panel follows a rotation too: standing on a phone held
+//                sideways, folded to its chip once it turns upright with the
+//                map open, and a map reopened after a turn either way opens in
+//                that layout's shape.
 //   toolbox      Look inside and How many fit? frame on the canvas's box, not
 //                the window: the page's fixed-position rect is made 64 px
 //                shorter than the window from the first layout (a transform
@@ -466,6 +470,38 @@ try {
         await checkInsets(page, 'phone turned', LANDSCAPE, ON_ITS_SIDE);
         await page.screenshot({ path: `${OUT}/safearea-phone-turned.png` });
       }
+      if (label === 'landscape') {
+        // The map's panel takes the shape of the layout on screen: standing on
+        // a phone held sideways (wider than the phone breakpoint), folded to
+        // its chip once the phone turns upright with the map open, and a map
+        // reopened after a turn either way opens in that layout's shape.
+        const panel = () => page.evaluate(() => window.__moon.mapPanel().collapsed);
+        const turn = async (to, insets) => {
+          await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets });
+          await page.setViewportSize({ width: to.w, height: to.h });
+          await settle(page, 900);
+        };
+        await page.evaluate(() => window.__moon.openMap());
+        await settle(page, 1500);
+        const sideways = await panel();
+        await turn(PHONE, UPRIGHT);
+        const upright = await panel();
+        await page.screenshot({ path: `${OUT}/safearea-map-turned-upright.png` });
+        check(sideways === false && upright === true, 'safearea map: the panel stands sideways and folds when the phone turns upright with the map open', { sideways, upright });
+        await page.evaluate(() => window.__moon.closeMap());
+        await settle(page, 1500);
+        await turn(LANDSCAPE, ON_ITS_SIDE);
+        await page.evaluate(() => window.__moon.openMap());
+        await settle(page, 1500);
+        const reopenedSideways = await panel();
+        await page.evaluate(() => window.__moon.closeMap());
+        await settle(page, 1500);
+        await turn(PHONE, UPRIGHT);
+        await page.evaluate(() => window.__moon.openMap());
+        await settle(page, 1500);
+        const reopenedUpright = await panel();
+        check(reopenedSideways === false && reopenedUpright === true, 'safearea map: a map reopened after a turn opens in that layout\'s shape', { reopenedSideways, reopenedUpright });
+      }
       await context.close();
     }
   }
@@ -598,9 +634,12 @@ try {
       await openMenu(page);
       await page.click('#planetarium-btn-tutorial');
       await page.waitForFunction(() => document.getElementById('tutorial-card')?.classList.contains('visible'), null, { timeout: 30_000 });
-      // The tour stages its first stop at once; Next is a Tab stop only once
-      // the stop has settled (a disabled button is skipped by Tab).
-      await page.waitForFunction(() => window.__moon.tutorialState().phase === 'ready', null, { timeout: 300_000 });
+      // The tour stages its first stop at once, then waits on a ringed control
+      // the user presses, so the stop never settles on its own. The card's
+      // primary button is a Tab stop once that wait begins and the button is
+      // enabled (a disabled button is skipped by Tab): it is then "Show me".
+      await page.waitForFunction(() => window.__moon.tutorialState().beat?.stage === 'await'
+        && !document.getElementById('tutorial-primary').disabled, null, { timeout: 120_000 });
       await settle(page, 600);
       stops = await tabWalk(page);
       landed = stops.filter((id) => CARD_BUTTONS.includes(id));

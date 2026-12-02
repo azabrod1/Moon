@@ -30,6 +30,35 @@ export function filterDeckRows(query: string, rows: DeckRow[]): boolean[] {
   });
 }
 
+/**
+ * The row Enter takes for a query, as an index into `rows`: among the rows
+ * `keep` leaves visible, the best match on its own name, an exact match
+ * (ignoring case) before a prefix before a substring, ties going to list
+ * order. A planet kept only as the header of a matching moon matches nothing
+ * itself, so "moon" takes the Moon rather than Earth above it, and "io" takes
+ * Io over Dione. With no row matching on its own name, the first kept row;
+ * -1 when nothing is kept. An empty query takes the first row.
+ */
+export function pickDeckRow(query: string, rows: DeckRow[], keep: boolean[]): number {
+  const q = query.trim().toLowerCase();
+  let first = -1;
+  let best = -1;
+  let bestRank = 3;
+  for (let i = 0; i < rows.length; i++) {
+    if (!keep[i]) continue;
+    if (first < 0) first = i;
+    if (!q) break;
+    const name = rows[i].name.toLowerCase();
+    const rank = name === q ? 0 : name.startsWith(q) ? 1 : name.includes(q) ? 2 : 3;
+    if (rank < bestRank) {
+      best = i;
+      bestRank = rank;
+      if (rank === 0) break;
+    }
+  }
+  return best >= 0 ? best : first;
+}
+
 export type ObserveArrivalAction = 'reopen' | 'land-open' | 'land-quiet';
 
 export interface ObserveCommit {

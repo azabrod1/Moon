@@ -318,4 +318,6 @@ export const ASTEROID_BELT = {
   outerAU: 3.3,
 };
 
-export const LIGHT_SPEED_AU_PER_S = 1 / 499.0; // ~0.002 AU/s
+/** The speed of light, exact by the SI definition of the metre. */
+export const LIGHT_SPEED_KM_PER_S = 299_792.458;
+export const LIGHT_SPEED_AU_PER_S = LIGHT_SPEED_KM_PER_S / KM_PER_AU; // ~0.002 AU/s, an AU in ~499 s

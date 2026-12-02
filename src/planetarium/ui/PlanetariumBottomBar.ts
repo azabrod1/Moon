@@ -7,6 +7,10 @@
  * panel) through `onStatsToggle` + the public `closeStats()` / `isStatsOpen()`
  * API; `closeTime()` / `isTimeOpen()` give the mode's lifecycle paths
  * (landing, missions, deactivate, Esc) the same handle on the Time panel.
+ * The ☰ menu yields too: the mode's hooks close it when either one opens,
+ * because ☰ holds the clock it paused and would leave the Time panel's
+ * controls locked. The deck closes both on open (a T or O press never
+ * clicks, so the outside-click closer never sees it).
  */
 export class PlanetariumBottomBar {
   private statsPopover = document.getElementById('stats-popover');

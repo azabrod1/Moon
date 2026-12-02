@@ -4,6 +4,12 @@
  * (the snap lives in data/constellationGeometry, shared with the system map's
  * own sky). Toggled on/off by the settings panel.
  *
+ * The lines are scene geometry, so a planet, a moon, the Sun or the ground in
+ * front of them covers them. The names are DOM over the canvas, so each is
+ * hidden by test instead (constellationLabelHidden): behind a nearer body, from
+ * the occluder spheres the body labels' pass collects, and under a site's
+ * horizon while standing on the ground.
+ *
  * The hue and the opacity are this sky's own: the chart composites its figures
  * differently, so only the geometry is shared.
  */
@@ -14,6 +20,7 @@ import {
   constellationSegmentPositions,
 } from './data/constellationGeometry';
 import { STAR_SPHERE_RADIUS } from './world/starfield';
+import { sphereHidesPoint, type ForegroundSphere } from './PlanetLabels';
 
 const LINE_COLOR = 0x6688bb;
 const LINE_OPACITY = 0.28;
@@ -23,6 +30,37 @@ interface LabelState {
   pos: THREE.Vector3; // 3D position on star sphere (centroid of constellation)
   visible: boolean;
   lastTransform: string;
+}
+
+/**
+ * Whether a constellation's name is hidden: its anchor on the star sphere
+ * (`pos`, scene space) lies behind one of `spheres` (the occluders the body
+ * labels' pass collects, centred relative to the camera at `camPos`), or,
+ * where `belowHorizon` is given, under a site's horizon. The anchor alone
+ * decides, as it does for a body's label: a name clears the limb as soon as
+ * its point is in the sky. The sight line is a straight line in the scene,
+ * so the answer holds through the lens.
+ */
+export function constellationLabelHidden(
+  pos: THREE.Vector3,
+  camPos: THREE.Vector3,
+  spheres: readonly ForegroundSphere[],
+  belowHorizon?: (direction: THREE.Vector3) => boolean,
+): boolean {
+  if (belowHorizon && belowHorizon(pos)) return true;
+  if (spheres.length === 0) return false;
+  const dx = pos.x - camPos.x;
+  const dy = pos.y - camPos.y;
+  const dz = pos.z - camPos.z;
+  const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  if (dist === 0) return false;
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const uz = dz / dist;
+  for (const sphere of spheres) {
+    if (sphereHidesPoint(sphere, ux, uy, uz, dist)) return true;
+  }
+  return false;
 }
 
 export class Constellations {
@@ -69,14 +107,15 @@ export class Constellations {
     this.lines.visible = false; // off by default
   }
 
-  /** Update label screen positions. Call each frame when visible. */
-  /** `belowHorizon`, when given, hides a label whose sky direction it says
-   *  is under a site's horizon: the lines are scene geometry the ground
-   *  covers, the names are DOM it cannot. */
+  /** Update label screen positions. Call each frame when visible.
+   *  `occluders` are this frame's foreground spheres, measured from this
+   *  camera; `belowHorizon`, when given, says whether a sky direction is
+   *  under a site's horizon (constellationLabelHidden). */
   updateLabels(
     camera: THREE.PerspectiveCamera,
     canvasWidth: number,
     canvasHeight: number,
+    occluders: readonly ForegroundSphere[],
     belowHorizon?: (direction: THREE.Vector3) => boolean,
   ): void {
     if (!this.lines.visible) return;
@@ -87,12 +126,12 @@ export class Constellations {
       const screenY = proj.y;
 
       if (
-        !(belowHorizon && belowHorizon(label.pos)) &&
         proj.ndcZ < 1 &&
         screenX > -20 &&
         screenX < canvasWidth + 20 &&
         screenY > -20 &&
-        screenY < canvasHeight + 20
+        screenY < canvasHeight + 20 &&
+        !constellationLabelHidden(label.pos, camera.position, occluders, belowHorizon)
       ) {
         if (!label.visible) {
           label.el.style.display = 'block';

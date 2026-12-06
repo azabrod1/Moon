@@ -113,7 +113,6 @@ describe('the page covers the screen (index.html)', () => {
     '#planetarium-menu-panel': ['top', 'right'],
     '#planetarium-notification': ['top'],
     '#planetarium-pause-badge': ['top'],
-    '#planetarium-keys-hint': ['bottom'],
     '#stats-popover': ['right', 'bottom'],
     '#observatory-panel': ['top', 'right'],
     '#historic-panel': ['top', 'left', 'right', 'bottom'],

@@ -22982,7 +22982,7 @@ export class PlanetariumMode {
     // reflow). Pilot stays visible — its tab lifts off and flies from here.
     const speedGroup = document.querySelector('.bar-speed-main .speed-group') as HTMLElement | null;
     if (speedGroup) speedGroup.classList.add('inert');
-    const hide = ['planetarium-keys-hint', 'touch-flight-zone', 'planetarium-btn-land'];
+    const hide = ['touch-flight-zone', 'planetarium-btn-land'];
     for (const id of hide) {
       const el = document.getElementById(id);
       if (el) el.style.display = 'none';
@@ -23496,9 +23496,7 @@ export class PlanetariumMode {
       const el = document.getElementById(id);
       if (el) el.style.display = display;
     }
-    // Conditionally show touch/keyboard hints
-    const keysHint = document.getElementById('planetarium-keys-hint');
-    if (keysHint) keysHint.style.display = this.isTouchDevice ? 'none' : '';
+    // The touch flight zone exists only on a touch screen.
     const touchZone = document.getElementById('touch-flight-zone');
     if (touchZone) touchZone.style.display = this.isTouchDevice ? '' : 'none';
 

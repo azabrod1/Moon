@@ -2264,7 +2264,6 @@
 
     @media (hover: none) and (pointer: coarse) {
       .touch-flight-zone { display: block; }
-      #planetarium-keys-hint { display: none; }
     }
 
     /* Corner chart — the box carries the chart's rectangle (left/top/width/
@@ -2409,30 +2408,6 @@
     .resume-btn-primary:hover { background: rgba(var(--accent-rgb),0.28); }
     .resume-btn-secondary { background: transparent; color: var(--text-secondary); }
     .resume-btn-secondary:hover { background: rgba(255,255,255,0.06); color: var(--text-primary); }
-
-    /* Key hints */
-    #planetarium-keys-hint {
-      display: none;
-      position: absolute;
-      bottom: calc(62px + env(safe-area-inset-bottom, 0px));
-      left: 50%;
-      transform: translateX(-50%);
-      font-size: 10px;
-      color: var(--text-dim);
-      text-align: center;
-      pointer-events: none;
-      opacity: 0.5;
-    }
-    #planetarium-keys-hint kbd {
-      display: inline-block;
-      padding: 1px 4px;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 3px;
-      font-family: var(--font);
-      font-size: 10px;
-      margin: 0 1px;
-    }
 
     /* ============================================= */
     /* LOADING / TRANSITION                          */
@@ -4778,7 +4753,6 @@
     body.system-map-active #moon-labels,
     body.system-map-active #constellation-labels,
     body.system-map-active #planetarium-btn-land,
-    body.system-map-active #planetarium-keys-hint,
     body.system-map-active #sun-glare-flood,
     body.system-map-active #shadow-footprint-reticle,
     body.system-map-active #orbit-focus-f1,
@@ -4885,7 +4859,6 @@
       .stat-row { padding: 2px 0; }
       .stat-label { font-size: 10px; }
       .stat-value { font-size: 10px; }
-      #planetarium-keys-hint { display: none; }
 
       #historic-panel {
         top: auto;
@@ -6179,10 +6152,6 @@
         <div class="stat-row"><span class="stat-label">Temp</span><span class="stat-value" id="stat-temp">--</span></div>
         <div class="stat-row"><span class="stat-label">Traveled</span><span class="stat-value" id="stat-traveled">--</span></div>
         <div class="stat-row"><span class="stat-label">Flight</span><span class="stat-value" id="stat-time">0:00</span></div>
-      </div>
-
-      <div id="planetarium-keys-hint">
-        <kbd>A</kbd><kbd>D</kbd> yaw &nbsp; <kbd>↑</kbd><kbd>↓</kbd> pitch &nbsp; <kbd>W</kbd><kbd>S</kbd> thrust &nbsp; <kbd>O</kbd> observatory &nbsp; <kbd>T</kbd> teleport &nbsp; <kbd>P</kbd> autopilot &nbsp; <kbd>M</kbd> map &nbsp; <kbd>,</kbd><kbd>.</kbd> time &nbsp; <kbd>N</kbd> now &nbsp; <kbd>Space</kbd> pause
       </div>
 
       <!-- Touch flight zone (mobile only) -->

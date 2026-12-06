@@ -459,6 +459,31 @@ describe('moonLabelPlacement — the corner chart\'s keep-out', () => {
     expect(clear.placed).toBe(true);
   });
 
+  it('takes every keep-out in the list: a target pinned under the wordmark loses its name', () => {
+    const wordmark = { x: 10, y: 10, w: 90, h: 30 };
+    const chartLow = { x: 0, y: 600, w: 200, h: 150 };
+    const cs = [
+      // Off screen, pinned to the 30 px margin at the top left: under the wordmark.
+      cand('Himalia', { sx: 50, sy: 30, onScreen: false, isTarget: true }),
+      cand('Io', { sx: 100, sy: 700 }),
+      cand('Europa', { sx: 400, sy: 100 }),
+    ];
+    placeMoonLabels(cs, NONE, P, Infinity, [chartLow, wordmark]);
+    expect(placed(cs)).toEqual(['Europa']);
+  });
+
+  it('a label hanging just clear of a keep-out still draws', () => {
+    const wordmark = { x: 10, y: 10, w: 90, h: 30 };
+    // The box hangs one label height above its anchor, so an anchor that far
+    // below the wordmark's bottom edge clears it.
+    const clear = cand('Himalia', { sx: 50, sy: 10 + 30 + P.labelHeightPx });
+    placeMoonLabels([clear], NONE, P, Infinity, [wordmark]);
+    expect(clear.placed).toBe(true);
+    const touching = cand('Himalia', { sx: 50, sy: 10 + 30 + P.labelHeightPx - 1 });
+    placeMoonLabels([touching], NONE, P, Infinity, [wordmark]);
+    expect(touching.placed).toBe(false);
+  });
+
   it('with no keep-outs the contest is exactly what it was', () => {
     const cs = [cand('Io', { sx: 100, sy: 100, isTarget: true }), cand('Europa', { sx: 400, sy: 100 })];
     placeMoonLabels(cs, NONE, P, Infinity, []);

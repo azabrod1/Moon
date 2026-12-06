@@ -331,9 +331,12 @@ export function placeMoonLabels(
   let placedCount = 0;
   for (let i = 0; i < candidates.length; i++) {
     const c = candidates[i];
-    // Chrome first: a label whose box lands on the corner chart never places,
-    // target and reveal included — the two "always draw" ranks are about other
-    // LABELS yielding, not about printing across the chart's orbits.
+    // Chrome first: a label whose box lands on a keep-out (the corner chart,
+    // the HUD's wordmark, buttons and bars) never places, target and reveal
+    // included — the two "always draw" ranks are about other LABELS yielding,
+    // not about printing across the chart's orbits or under a button. It is
+    // hidden, not moved: an off-screen target pinned under the wordmark shows
+    // no name until it clears.
     if (keepOuts.length > 0 && keepOuts.some((k) => candidateInKeepOut(c, k, params))) {
       c.placed = false;
       continue;

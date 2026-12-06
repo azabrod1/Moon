@@ -91,10 +91,11 @@ export class SunLabel {
     // recreating the exact pileup the contest removes. The user's reveal
     // gesture outranks the anchor label; it returns on unhover.
     yieldToRect?: LabelRect | null,
-    // Chrome the label may not print into — the corner chart's rectangle,
-    // which is drawn on the canvas under this layer. The anchor label yields
-    // to it the way every other label does.
-    keepOutRect?: LabelRect | null,
+    // Chrome the label may not print into: the corner chart's rectangle,
+    // drawn on the canvas under this layer, and the HUD chrome drawn over it
+    // (ui/ChromeKeepOuts). The anchor label yields to them the way every
+    // other label does.
+    keepOuts: readonly LabelRect[] = [],
   ): void {
     if (!this.el) return;
     if (!labelsOn && !revealed) {
@@ -129,13 +130,15 @@ export class SunLabel {
       && screenY > -LABEL_MARGIN_PX && screenY < canvas.clientHeight + LABEL_MARGIN_PX;
 
     let yielded = false;
-    if (yieldToRect || keepOutRect) {
+    if (yieldToRect || keepOuts.length > 0) {
       this.yieldScratch.x = screenX;
       this.yieldScratch.y = screenY + labelOffsetY;
       this.yieldScratch.w = this.boxW;
       this.yieldScratch.h = this.boxH;
-      yielded = (!!yieldToRect && rectsOverlap(this.yieldScratch, yieldToRect))
-        || (!!keepOutRect && rectsOverlap(this.yieldScratch, keepOutRect));
+      yielded = !!yieldToRect && rectsOverlap(this.yieldScratch, yieldToRect);
+      for (let i = 0; !yielded && i < keepOuts.length; i++) {
+        yielded = rectsOverlap(this.yieldScratch, keepOuts[i]);
+      }
     }
 
     if (!occluded && !yielded && onScreen) {

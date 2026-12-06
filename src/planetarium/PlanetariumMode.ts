@@ -511,6 +511,7 @@ import {
 import { BodyPicker } from './ui/BodyPicker';
 import { PauseBadge } from './ui/PauseBadge';
 import { ChromeKeepOuts } from './ui/ChromeKeepOuts';
+import { planetVisitShellAU } from './planetVisit';
 import { pauseBadgeVisible } from './ui/pauseBadgeLogic';
 import { PlanetariumBottomBar } from './ui/PlanetariumBottomBar';
 import { PlanetariumHelpModal } from './ui/PlanetariumHelpModal';
@@ -11060,24 +11061,27 @@ export class PlanetariumMode {
     if (!this.solarSystem) return;
 
     for (const planet of this.solarSystem.planets) {
-      const pos = planet.worldPosAU;
-      if (!pos) continue;
-      const dx = this.player.posX - pos.x;
-      const dy = this.player.posY - pos.y;
-      const dz = this.player.posZ - pos.z;
-      const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-
-      const visitDist = Math.max(
-        planet.data.radiusAU * 10,
-        this.getPlanetCollisionRadius(planet.data.name, planet.data.radiusAU, planet.group.scale.x) * 1.02,
-      );
-
-      // Mark a visit once inside the 10x-radius or collision interaction shell.
-      if (dist < visitDist && !this.player.visitedPlanets.has(planet.data.name)) {
+      // Mark a visit once inside the planet's visit shell (planetVisit.ts).
+      if (!this.player.visitedPlanets.has(planet.data.name) && this.shipInsideVisitShell(planet)) {
         this.player.visitedPlanets.add(planet.data.name);
         this.notification.show(`Arrived at ${bodyDisplayName(planet.data.name)}! ${planet.data.description}`);
       }
     }
+  }
+
+  /** Whether the ship sits inside `planet`'s visit shell right now: ten
+   *  radii, or just past the collision shell where that is wider. */
+  private shipInsideVisitShell(planet: PlanetMesh): boolean {
+    const pos = planet.worldPosAU;
+    if (!pos) return false;
+    const dx = this.player.posX - pos.x;
+    const dy = this.player.posY - pos.y;
+    const dz = this.player.posZ - pos.z;
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    return dist < planetVisitShellAU(
+      planet.data.radiusAU,
+      this.getPlanetCollisionRadius(planet.data.name, planet.data.radiusAU, planet.group.scale.x),
+    );
   }
 
   private checkProximityLand() {
@@ -17855,12 +17859,15 @@ export class PlanetariumMode {
     if (this.isMissionActive()) return;
     const destination = this.getMoonJumpDestination(moon);
     if (!destination) return;
-    // A jump to a moon is a visit to its planet's system, counted here and
-    // silently: the planet's own first-visit toast fires inside ten planet
-    // radii, where many moons orbit (Io, Europa, Phobos, Rhea), and would
-    // replace "Jumped to" with the planet's name the moment the ship lands.
-    this.player.visitedPlanets.add(moon.parentPlanet);
     this.applyJumpDestination(destination, moon.name, options.notify !== false);
+    // A jump that lands inside the planet's visit shell counts as a visit,
+    // here and silently: the planet's first-visit note fires inside that
+    // shell, where many moons orbit (Io, Europa, Phobos, Rhea), and would
+    // replace "Jumped to" with the planet's name the moment the ship lands.
+    // A moon outside it (the Moon, Titan) leaves the planet unvisited, so its
+    // note still shows when the ship first comes near (planetVisit.ts).
+    const parent = this.planetMeshByName.get(moon.parentPlanet);
+    if (parent && this.shipInsideVisitShell(parent)) this.player.visitedPlanets.add(moon.parentPlanet);
     // The engage-gated tracking look (cruiseAim.ts): weight is EXACTLY zero
     // at this arrival distance, so the teleport arrives in the settled chase
     // pose — aim at the ship, moon riding upper-frame off the flyby heading —

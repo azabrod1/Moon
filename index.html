@@ -4837,10 +4837,15 @@
          things, so neither grows into the other); the date out to .bar-time's
          edges too, but not the rail, whose ends are its slowest and fastest
          detents, so a tap that just missed − must not warp the clock; −, +
-         and Stats to the bar's inner edges, about 44 tall, and sideways to
-         share the gaps (13 px from the date to −, 6 px from + to Stats); the
-         cluster's buttons 3 px all round, which leaves 1 px between
-         neighbours. */
+         and Stats to the bar's inner edges, at least 44 tall, and sideways to
+         share the gaps (13 px from the date to −, 6 px from + to Stats), −
+         also toward the speed readout beside it, which takes no taps; the
+         cluster's buttons out to 44 square, which leaves 1 px of the 7 px
+         between neighbours. These buttons have a 1 px border, and Chromium
+         places a ::before from inside it (the padding box), so each inset
+         reaches 1 px less past the drawn edge than it says; WebKit reaches
+         1 px further on the bar's three buttons (46 tall there, still inside
+         the 49 px bar). */
       .time-rail::before, .tr-clock::before, #planetarium-speed-down::before,
       #planetarium-speed-up::before, .bar-stats::before, #planetarium-actions .act-btn::before {
         content: ''; position: absolute;
@@ -4848,9 +4853,9 @@
       .time-rail::before { top: -6px; bottom: 0; left: 0; right: 0; }
       .tr-clock::before { top: 0; bottom: -5px; left: -6px; right: -6px; }
       #planetarium-speed-down, #planetarium-speed-up, .bar-stats { position: relative; }
-      #planetarium-speed-down::before { top: -8px; bottom: -8px; left: -7px; right: -3px; }
-      #planetarium-speed-up::before, .bar-stats::before { top: -8px; bottom: -8px; left: -3px; right: -3px; }
-      #planetarium-actions .act-btn::before { inset: -3px; }
+      #planetarium-speed-down::before { top: -9px; bottom: -9px; left: -7px; right: -5px; }
+      #planetarium-speed-up::before, .bar-stats::before { top: -9px; bottom: -9px; left: -3px; right: -3px; }
+      #planetarium-actions .act-btn::before { inset: -4px; }
       .time-panel { width: calc(100vw - 20px); }
       .tp-seg button { width: 52px; height: 40px; }
       .tp-trail { height: 40px; }

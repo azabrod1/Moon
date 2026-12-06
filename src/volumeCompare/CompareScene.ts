@@ -1518,7 +1518,8 @@ export class CompareScene {
   private subUnityRf = 1; // the rendered sub-unity filler radius (capped; the mode frames to it)
   private subUnityFillerY = 1; // the wedged filler's centre height (the mode frames + guards to it)
   // The sub-unity giant's own cap mesh (loomCapGeometry), built for loomGeoRf and
-  // worn by boulder mesh 0 only while the pose shows; per pair, never pooled.
+  // worn by boulder mesh 0 only while the pose shows; per pair, never pooled, and
+  // freed when an ordinary pair is set up (configurePour) or the tool closes.
   private loomGeo: THREE.SphereGeometry | null = null;
   private loomGeoRf = 0;
   private spoutFlow = 0; // 0..1 tapered spout throughput
@@ -2075,6 +2076,11 @@ export class CompareScene {
     // takes the shared sphere back from the giant's cap (showSubUnity re-dresses it).
     for (const m of this.boulderPool) m.visible = false;
     this.boulderPool[0].geometry = this.boulderGeo;
+    // The giant's cap mesh runs to several MB (loomCapGeometry); an ordinary
+    // pair has no use for it, so free it now rather than when the tool
+    // closes. A sub-unity pair keeps it: showSubUnity reuses it for the same
+    // ratio and rebuilds it for another.
+    if (!comparison.subUnity) this.disposeLoomGeometry();
     this.boulders.length = 0;
     this.boulderCommitted = 0;
     this.drainShrink.length = 0;

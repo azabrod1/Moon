@@ -7,7 +7,24 @@ import { MOON_RENDER_ANCHOR_RATIO, renderedMoonRadiusAU } from './moonRenderSize
 import { ATMOSPHERE_SHELL_SCALES } from './PlanetFactory';
 import { MOONS } from './planets/moonData';
 import { PLANETARIUM_BODIES } from './planets/planetData';
-import { PLANET_VISIT_RADII, planetVisitShellAU } from './planetVisit';
+import { PLANET_VISIT_RADII, planetVisitOutcome, planetVisitShellAU } from './planetVisit';
+
+describe('planetVisitOutcome: the one rule for the note', () => {
+  it('inside the shell during a moon jump\'s own fly-by for this planet: recorded silently', () => {
+    expect(planetVisitOutcome(false, true, true)).toBe('silent');
+  });
+
+  it('inside the shell with no such fly-by (no look, another planet\'s moon, or after an input): the note', () => {
+    expect(planetVisitOutcome(false, true, false)).toBe('note');
+  });
+
+  it('outside the shell, or already visited: nothing', () => {
+    expect(planetVisitOutcome(false, false, true)).toBe('none');
+    expect(planetVisitOutcome(false, false, false)).toBe('none');
+    expect(planetVisitOutcome(true, true, false)).toBe('none');
+    expect(planetVisitOutcome(true, true, true)).toBe('none');
+  });
+});
 
 describe('planetVisitShellAU', () => {
   it('reaches ten radii, or just past the collision shell where that is wider', () => {
@@ -48,22 +65,22 @@ function jumpDistanceRange(moonName: string, utcMs: number): { near: number; far
   return { near: offset.length() - standoff, far: offset.length() + standoff };
 }
 
-describe('a jump to a moon counts its planet visited only inside the planet\'s visit shell', () => {
+describe('where a moon jump lands against its planet\'s visit shell', () => {
   // A year of jump dates, ten days apart, from the QA date.
   const start = Date.parse('2026-12-01T12:00:00Z');
   const dates = Array.from({ length: 37 }, (_, i) => start + i * 10 * 86_400_000);
 
-  it('a jump to Io lands inside Jupiter\'s shell, so Jupiter counts', () => {
+  it('a jump to Io lands inside Jupiter\'s shell: Jupiter is recorded the frame after, silently', () => {
     const shell = shellOf('Jupiter');
     for (const t of dates) expect(jumpDistanceRange('Io', t).far).toBeLessThan(shell);
   });
 
-  it('a jump to the Moon lands outside Earth\'s shell, so Earth does not', () => {
+  it('a jump to the Moon lands outside Earth\'s shell: Earth stays unvisited', () => {
     const shell = shellOf('Earth');
     for (const t of dates) expect(jumpDistanceRange('Moon', t).near).toBeGreaterThan(shell);
   });
 
-  it('a jump to Titan lands outside Saturn\'s shell, so Saturn does not', () => {
+  it('a jump to Titan lands outside Saturn\'s shell: Saturn stays unvisited', () => {
     const shell = shellOf('Saturn');
     for (const t of dates) expect(jumpDistanceRange('Titan', t).near).toBeGreaterThan(shell);
   });

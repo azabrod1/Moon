@@ -443,6 +443,7 @@ import {
   clearArrivalLook,
   createCruiseAimState,
   cutAim,
+  moonArrivalLookLive,
   releaseArrivalLook,
   startArrivalLook,
   stepCruiseAim,
@@ -511,7 +512,7 @@ import {
 import { BodyPicker } from './ui/BodyPicker';
 import { PauseBadge } from './ui/PauseBadge';
 import { ChromeKeepOuts } from './ui/ChromeKeepOuts';
-import { planetVisitShellAU } from './planetVisit';
+import { planetVisitOutcome, planetVisitShellAU } from './planetVisit';
 import { pauseBadgeVisible } from './ui/pauseBadgeLogic';
 import { PlanetariumBottomBar } from './ui/PlanetariumBottomBar';
 import { PlanetariumHelpModal } from './ui/PlanetariumHelpModal';
@@ -11061,10 +11062,19 @@ export class PlanetariumMode {
     if (!this.solarSystem) return;
 
     for (const planet of this.solarSystem.planets) {
-      // Mark a visit once inside the planet's visit shell (planetVisit.ts).
-      if (!this.player.visitedPlanets.has(planet.data.name) && this.shipInsideVisitShell(planet)) {
-        this.player.visitedPlanets.add(planet.data.name);
-        this.notification.show(`Arrived at ${bodyDisplayName(planet.data.name)}! ${planet.data.description}`);
+      // Mark a visit once inside the planet's visit shell, silently while a
+      // moon jump's own fly-by is what carried the ship there (planetVisit.ts).
+      const name = planet.data.name;
+      const visited = this.player.visitedPlanets.has(name);
+      const outcome = planetVisitOutcome(
+        visited,
+        !visited && this.shipInsideVisitShell(planet),
+        moonArrivalLookLive(this.cruiseAim, name),
+      );
+      if (outcome === 'none') continue;
+      this.player.visitedPlanets.add(name);
+      if (outcome === 'note') {
+        this.notification.show(`Arrived at ${bodyDisplayName(name)}! ${planet.data.description}`);
       }
     }
   }
@@ -17860,14 +17870,6 @@ export class PlanetariumMode {
     const destination = this.getMoonJumpDestination(moon);
     if (!destination) return;
     this.applyJumpDestination(destination, moon.name, options.notify !== false);
-    // A jump that lands inside the planet's visit shell counts as a visit,
-    // here and silently: the planet's first-visit note fires inside that
-    // shell, where many moons orbit (Io, Europa, Phobos, Rhea), and would
-    // replace "Jumped to" with the planet's name the moment the ship lands.
-    // A moon outside it (the Moon, Titan) leaves the planet unvisited, so its
-    // note still shows when the ship first comes near (planetVisit.ts).
-    const parent = this.planetMeshByName.get(moon.parentPlanet);
-    if (parent && this.shipInsideVisitShell(parent)) this.player.visitedPlanets.add(moon.parentPlanet);
     // The engage-gated tracking look (cruiseAim.ts): weight is EXACTLY zero
     // at this arrival distance, so the teleport arrives in the settled chase
     // pose — aim at the ship, moon riding upper-frame off the flyby heading —
@@ -17890,6 +17892,9 @@ export class PlanetariumMode {
     const renderedRForPose = parentForSize
       ? this.renderedMoonSizeAU(moon.radiusAU, parentForSize.radiusAU, MOON_RENDER_ANCHOR_RATIO)
       : moon.radiusAU;
+    // While this look runs untouched, the planet-visit check records the
+    // parent silently, so its "Arrived at" note cannot replace "Jumped to"
+    // (planetVisit.ts).
     startArrivalLook(
       this.cruiseAim,
       { kind: 'moon', name: moon.name, parentPlanet: moon.parentPlanet, radiusAU: renderedRForPose },

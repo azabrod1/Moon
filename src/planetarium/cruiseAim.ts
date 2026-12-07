@@ -212,6 +212,19 @@ export function releaseArrivalLook(state: CruiseAimState): void {
   if (state.look) state.look.releaseElapsedS ??= 0;
 }
 
+/** Whether a moon jump's arrival look is still running, untouched, for a
+ *  moon of `planetName`: started by the jump, not yet handed back by an
+ *  input, and not yet ended by its own recede or loss. The planet-visit
+ *  check reads it to keep a moon jump's own fly-by from announcing the
+ *  planet over "Jumped to" (planetVisit.ts). */
+export function moonArrivalLookLive(state: CruiseAimState, planetName: string): boolean {
+  const look = state.look;
+  return look !== null
+    && look.kind === 'moon'
+    && look.parentPlanet === planetName
+    && look.releaseElapsedS === null;
+}
+
 /** Drop the look outright (jumps, landing, restore, deactivate). The
  *  emitted aim residual is deliberately NOT touched: the limiter keeps
  *  easing an orphaned deflection back to the base aim, so a clear alone can

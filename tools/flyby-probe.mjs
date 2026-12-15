@@ -56,9 +56,10 @@ const ALL = [
   // target's law, with no headroom. Here no lane is clean and the shipped
   // lane's approach is modelled at 0.804, half lit at 90° off the Sun; with
   // uranus-2030 (0.802) and neptune-2026-12 (0.813) it checks that the
-  // modelled approach and the flown glide agree right at the limit. Under a
-  // gate of 0.85 this date ships a lane 31.6° off that is modelled to crawl
-  // for 6 s after the pass.
+  // planner's approach measure reads no higher than the flown glide where
+  // the gate meets the limit. Under a gate of 0.85 this date ships a lane
+  // that crawls about 6 s after the pass, at the exit bound below (flown
+  // once at 6.8 s), so it also fails if the gate goes back up.
   { key: 'uranus-2031-12', name: 'Uranus', ms: 60_000, epochMs: Date.parse('2031-12-13T16:03:25.367Z') },
   { key: 'pluto', name: 'Pluto', ms: 45_000 },
   { key: 'io', name: 'Io', ms: 30_000, parent: 'Jupiter' },

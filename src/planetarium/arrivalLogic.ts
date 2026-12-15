@@ -949,17 +949,18 @@ const RING_MIN_PASS_ALTITUDE_RADII = 0.5;
  *  modelled at 0.802 (Uranus on 2030-10-01), 0.804 (Uranus on 2031-12-13)
  *  and 0.813 (Neptune on 2026-12-01). A gate equal to the limit is safe only
  *  while this run (0.2 s steps, no cap easing, the dial held at its drop
- *  value) reads what the probe's 100 ms samples of the flown glide read; the
- *  probe flies those three dates to keep it so.
+ *  value) reads no higher than the flown glide the probe samples every
+ *  100 ms; the probe flies those three dates to keep it so (flown, they
+ *  read 0.86, 0.85 and 0.94).
  *
- *  0.80, not 0.85, was chosen on 2026-12-15 with both flown. A higher gate
- *  shuts out lanes whose approach reads between the two, and where those
- *  were the short crawls it ships one that crawls long after the pass,
- *  sometimes where the whole-run ranking already flew a lit, unbraked
- *  arrival: about 1 Uranus trip in 75 gains 3 s or more of crawl that way at
- *  0.80, against 1 in 22 at 0.85. The cost is a less sunny arrival on some
- *  dates: Neptune on 2026-12-01 arrives half lit, 90° off the Sun, where
- *  0.85 shipped a lane 31.6° off. */
+ *  The owner chose 0.80 over 0.85 on 2026-12-15 after both were flown. A
+ *  higher gate shuts out lanes whose approach reads between the two, and
+ *  where those were the short crawls it ships one that crawls long after
+ *  the pass, sometimes where the whole-run ranking already flew a lit,
+ *  unbraked arrival: about 1 Uranus trip in 75 gains 3 s or more of crawl
+ *  that way at 0.80, against 1 in 22 at 0.85. The cost is a less sunny
+ *  arrival on some dates: Neptune on 2026-12-01 arrives half lit, 90° off
+ *  the Sun, where 0.85 shipped a lane 31.6° off. */
 export const LANE_APPROACH_GATE = 0.80;
 
 /** The approach window that measure reads, in the probe's own terms: the
@@ -986,8 +987,9 @@ export const BRAKED_EXIT_DIST_RADII = 10;
 /** Where no lane is clean, every candidate whose braked exit is within this
  *  many seconds of the shortest counts as short, and the most lit of them
  *  ships. Without the band a lit lane loses to one far round the planet to
- *  save a fifth of a second of crawl: at Uranus on 2030-08-21 the shortest
- *  exit sat 63.1° off the sunward radial, 0.2 s ahead of a lane at 20°. */
+ *  save a fifth of a second of crawl: at Uranus on 2030-08-21 at 17:58:36
+ *  UTC the shortest exit sat 63.1° off the sunward radial, 0.2 s ahead of a
+ *  lane at 20°. */
 export const LANE_EXIT_BAND_S = 0.5;
 
 /** A planet drop never sits more than this far off the sunward radial, so
@@ -1236,9 +1238,9 @@ const DROP_COST_TIE_RAD = 1e-12;
  * cannot rank these: it is the single worst moment of a run cut at
  * LANE_EXIT_DIST_RADII and flown at the unbraked pace, so it neither sees a
  * moon past that horizon nor how long a slowed ship lingers. Ranked on it,
- * a Uranus arrival on 2028-04-26 would ship a lane 60° off the Sun that
- * crawls for about 14 s after the pass, where a lane 20° off crawls for
- * about 2 s.
+ * a Uranus arrival on 2028-04-26 at 14:14:04 UTC would ship a lane 60° off
+ * the Sun that crawls for about 14 s after the pass, where a lane 20° off
+ * crawls for about 2 s.
  *
  * If no candidate passes the gate, the best whole-run lane ships, ties
  * keeping fan order: within a net the more lit, and the narrow net ahead of

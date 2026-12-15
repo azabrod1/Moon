@@ -52,6 +52,13 @@ const ALL = [
   { key: 'uranus-2028-01', name: 'Uranus', ms: 60_000, epochMs: Date.parse('2028-01-12T22:08:09.772Z') },
   { key: 'uranus-2029-06', name: 'Uranus', ms: 60_000, epochMs: Date.parse('2029-06-17T04:02:30.840Z') },
   { key: 'neptune-2027-09', name: 'Neptune', ms: 60_000, epochMs: Date.parse('2027-09-08T21:55:20.015Z') },
+  // A fourth epoch of the same kind. Under an approach gate of 0.80,
+  // uranus-2028-01 and neptune-2027-09 ship the same lane under either
+  // ranking, so they no longer tell the two apart; this one does. Ranked by
+  // whole-run score it would ship a lane 60° off the Sun that crawls about
+  // 14 s after the pass (modelled); the shortest braked exit ships a lane
+  // 20° off that crawls about 2 s (flown at 1.4 s).
+  { key: 'uranus-2028-04', name: 'Uranus', ms: 60_000, epochMs: Date.parse('2028-04-26T14:14:04.518Z') },
   // The arrival rule's approach gate is this probe's own limit, 0.8 of the
   // target's law, with no headroom. Here no lane is clean and the shipped
   // lane's approach is modelled at 0.804, half lit at 90° off the Sun; with

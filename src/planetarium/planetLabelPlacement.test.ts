@@ -147,4 +147,17 @@ describe('keep-outs — chrome no label may print into', () => {
     resolvePlanetLabelContest(cs, [], [chart]);
     expect(placed(cs)).toEqual(['Mercury']);
   });
+
+  it('takes every keep-out in the list: the chart and the HUD chrome alike', () => {
+    const wordmark = { x: 10, y: 10, w: 90, h: 30 };
+    const cluster = { x: 1200, y: 10, w: 220, h: 40 };
+    const underWordmark = contestant('Mercury', 40, 1, { y: 20, exempt: true });
+    const underCluster = contestant('Venus', 1300, 2, { y: 20 });
+    const onChart = contestant('Mars', 50, 3, { y: 300 });
+    const clear = contestant('Jupiter', 600, 0, { y: 20 });
+    const chartLow = { x: 0, y: 280, w: 200, h: 150 };
+    const cs = [underWordmark, underCluster, onChart, clear];
+    resolvePlanetLabelContest(cs, [], [chartLow, wordmark, cluster]);
+    expect(placed(cs)).toEqual(['Jupiter']);
+  });
 });

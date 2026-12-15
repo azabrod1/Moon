@@ -8,6 +8,7 @@ import {
   clearArrivalLook,
   createCruiseAimState,
   cutAim,
+  moonArrivalLookLive,
   releaseArrivalLook,
   startArrivalLook,
   stepCruiseAim,
@@ -794,5 +795,26 @@ describe('allocation discipline', () => {
     }
     expect(state.aimDir).toBe(aimRef);
     expect(state.prevBaseDir).toBe(baseRef);
+  });
+});
+
+describe('moonArrivalLookLive (the planet-visit check reads it)', () => {
+  it('holds for a moon of that planet from the jump until the first input', () => {
+    const state = createCruiseAimState();
+    expect(moonArrivalLookLive(state, 'Jupiter')).toBe(false);
+    startArrivalLook(state, { kind: 'moon', name: 'Europa', parentPlanet: 'Jupiter' }, 1e-4);
+    expect(moonArrivalLookLive(state, 'Jupiter')).toBe(true);
+    releaseArrivalLook(state);
+    expect(moonArrivalLookLive(state, 'Jupiter')).toBe(false);
+  });
+
+  it('is false for another planet\'s moon, for a planet jump, and once the look is dropped', () => {
+    const state = createCruiseAimState();
+    startArrivalLook(state, { kind: 'moon', name: 'Europa', parentPlanet: 'Jupiter' }, 1e-4);
+    expect(moonArrivalLookLive(state, 'Saturn')).toBe(false);
+    clearArrivalLook(state);
+    expect(moonArrivalLookLive(state, 'Jupiter')).toBe(false);
+    startArrivalLook(state, { kind: 'planet', name: 'Jupiter' }, 1e-3);
+    expect(moonArrivalLookLive(state, 'Jupiter')).toBe(false);
   });
 });

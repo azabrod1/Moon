@@ -443,6 +443,7 @@ import {
   clearArrivalLook,
   createCruiseAimState,
   cutAim,
+  moonArrivalLookLive,
   releaseArrivalLook,
   startArrivalLook,
   stepCruiseAim,
@@ -510,6 +511,8 @@ import {
 } from './missions/historicJourneys';
 import { BodyPicker } from './ui/BodyPicker';
 import { PauseBadge } from './ui/PauseBadge';
+import { ChromeKeepOuts } from './ui/ChromeKeepOuts';
+import { planetVisitOutcome, planetVisitShellAU } from './planetVisit';
 import { pauseBadgeVisible } from './ui/pauseBadgeLogic';
 import { PlanetariumBottomBar } from './ui/PlanetariumBottomBar';
 import { PlanetariumHelpModal } from './ui/PlanetariumHelpModal';
@@ -2233,8 +2236,13 @@ export class PlanetariumMode {
   /** The chart's rectangle with a margin, in the label passes' own shape:
    *  chrome no body label may print into while the chart is up, because the
    *  label layer sits above the canvas the chart is drawn on. Rebuilt with
-   *  the rect; `labelKeepOuts` is the one-slot list the moon pass takes. */
+   *  the rect. */
   private miniKeepOut: LabelRect = { x: 0, y: 0, w: 0, h: 0 };
+  /** The HUD chrome the label layers sit under (wordmark, cluster, bottom
+   *  bar, Paused badge, tour card), measured only when it changes. */
+  private chromeKeepOuts = new ChromeKeepOuts();
+  /** This frame's keep-outs for every label pass, the chart's and the
+   *  chrome's (refreshLabelKeepOuts). */
   private labelKeepOuts: LabelRect[] = [];
   private miniRect: MiniChartRect = { left: 0, top: 0, width: 0, height: 0 };
   /** The same rectangle snapped inward to whole device pixels — what is
@@ -8212,6 +8220,7 @@ export class PlanetariumMode {
       }
 
       this.resolveBodyReveal(pickerWanted);
+      this.refreshLabelKeepOuts();
 
       if (this.showBodyLabels || this.showBodyMarkers || this.revealedBody !== null) {
         this.planetLabels.renderLabels(scenePositions, this.labelPlayerOrigin, this.renderer, {
@@ -8224,9 +8233,10 @@ export class PlanetariumMode {
           // Last frame's rect (the Sun label updates after this pass; it
           // moves sub-pixel per frame, so the lag is invisible).
           sunLabelRect: this.sunLabel.blockerRect(),
-          // The corner chart's rectangle while it is up: a name placed there
-          // would sit across the chart's orbits.
-          keepOutRect: this.miniLabelKeepOut(),
+          // The corner chart's rectangle while it is up, and the HUD chrome:
+          // a name placed there would sit across the chart's orbits or
+          // under a button.
+          keepOuts: this.labelKeepOuts,
           markerShipTest,
         });
       }
@@ -9012,11 +9022,9 @@ export class PlanetariumMode {
     candidates.length = candidateCount;
     // On a phone-width canvas each system pins at most one off-screen moon's
     // label to the margins — see edgeLabelSystemCap. Desktop is uncapped.
-    // The corner chart's rectangle, while it is up, is chrome no label may
-    // print into (the planet pass takes the same rect).
-    const keepOut = this.miniLabelKeepOut();
-    this.labelKeepOuts.length = 0;
-    if (keepOut) this.labelKeepOuts.push(keepOut);
+    // The keep-outs (the corner chart while it is up, and the HUD chrome)
+    // hide any label whose box lands on them; the planet pass takes the
+    // same list.
     placeMoonLabels(
       candidates, this.moonLabelIncumbents, placement, edgeLabelSystemCap(canvasW), this.labelKeepOuts,
     );
@@ -11054,24 +11062,36 @@ export class PlanetariumMode {
     if (!this.solarSystem) return;
 
     for (const planet of this.solarSystem.planets) {
-      const pos = planet.worldPosAU;
-      if (!pos) continue;
-      const dx = this.player.posX - pos.x;
-      const dy = this.player.posY - pos.y;
-      const dz = this.player.posZ - pos.z;
-      const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-
-      const visitDist = Math.max(
-        planet.data.radiusAU * 10,
-        this.getPlanetCollisionRadius(planet.data.name, planet.data.radiusAU, planet.group.scale.x) * 1.02,
+      // Mark a visit once inside the planet's visit shell, silently while a
+      // moon jump's own fly-by is what carried the ship there (planetVisit.ts).
+      const name = planet.data.name;
+      const visited = this.player.visitedPlanets.has(name);
+      const outcome = planetVisitOutcome(
+        visited,
+        !visited && this.shipInsideVisitShell(planet),
+        moonArrivalLookLive(this.cruiseAim, name),
       );
-
-      // Mark a visit once inside the 10x-radius or collision interaction shell.
-      if (dist < visitDist && !this.player.visitedPlanets.has(planet.data.name)) {
-        this.player.visitedPlanets.add(planet.data.name);
-        this.notification.show(`Arrived at ${bodyDisplayName(planet.data.name)}! ${planet.data.description}`);
+      if (outcome === 'none') continue;
+      this.player.visitedPlanets.add(name);
+      if (outcome === 'note') {
+        this.notification.show(`Arrived at ${bodyDisplayName(name)}! ${planet.data.description}`);
       }
     }
+  }
+
+  /** Whether the ship sits inside `planet`'s visit shell right now: ten
+   *  radii, or just past the collision shell where that is wider. */
+  private shipInsideVisitShell(planet: PlanetMesh): boolean {
+    const pos = planet.worldPosAU;
+    if (!pos) return false;
+    const dx = this.player.posX - pos.x;
+    const dy = this.player.posY - pos.y;
+    const dz = this.player.posZ - pos.z;
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    return dist < planetVisitShellAU(
+      planet.data.radiusAU,
+      this.getPlanetCollisionRadius(planet.data.name, planet.data.radiusAU, planet.group.scale.x),
+    );
   }
 
   private checkProximityLand() {
@@ -11195,8 +11215,9 @@ export class PlanetariumMode {
       this.sunGlareMaskParams,
       // Fresh this frame: renderLabels just placed the revealed label.
       this.planetLabels?.revealedLabelRect() ?? null,
-      // And the corner chart's rectangle, which no label prints into.
-      this.miniLabelKeepOut(),
+      // And the keep-outs (the corner chart and the HUD chrome), which no
+      // label prints into.
+      this.labelKeepOuts,
     );
   }
 
@@ -14170,6 +14191,17 @@ export class PlanetariumMode {
    */
   private miniLabelKeepOut(): LabelRect | null {
     return this.systemMap?.isMiniOpen() ? this.miniKeepOut : null;
+  }
+
+  /** Refill `labelKeepOuts` for this frame's label passes: the chart's
+   *  rectangle while it is up, then the HUD chrome. A label whose box lands
+   *  on any of them is hidden, never moved. */
+  private refreshLabelKeepOuts(): void {
+    const list = this.labelKeepOuts;
+    list.length = 0;
+    const chart = this.miniLabelKeepOut();
+    if (chart) list.push(chart);
+    for (const rect of this.chromeKeepOuts.current(this.renderer.domElement)) list.push(rect);
   }
 
   private hideMiniChart(): void {
@@ -17837,11 +17869,6 @@ export class PlanetariumMode {
     if (this.isMissionActive()) return;
     const destination = this.getMoonJumpDestination(moon);
     if (!destination) return;
-    // A jump to a moon is a visit to its planet's system, counted here and
-    // silently: the planet's own first-visit toast fires inside ten planet
-    // radii, where many moons orbit (Io, Europa, Phobos, Rhea), and would
-    // replace "Jumped to" with the planet's name the moment the ship lands.
-    this.player.visitedPlanets.add(moon.parentPlanet);
     this.applyJumpDestination(destination, moon.name, options.notify !== false);
     // The engage-gated tracking look (cruiseAim.ts): weight is EXACTLY zero
     // at this arrival distance, so the teleport arrives in the settled chase
@@ -17865,6 +17892,9 @@ export class PlanetariumMode {
     const renderedRForPose = parentForSize
       ? this.renderedMoonSizeAU(moon.radiusAU, parentForSize.radiusAU, MOON_RENDER_ANCHOR_RATIO)
       : moon.radiusAU;
+    // While this look runs untouched, the planet-visit check records the
+    // parent silently, so its "Arrived at" note cannot replace "Jumped to"
+    // (planetVisit.ts).
     startArrivalLook(
       this.cruiseAim,
       { kind: 'moon', name: moon.name, parentPlanet: moon.parentPlanet, radiusAU: renderedRForPose },
@@ -22982,7 +23012,7 @@ export class PlanetariumMode {
     // reflow). Pilot stays visible — its tab lifts off and flies from here.
     const speedGroup = document.querySelector('.bar-speed-main .speed-group') as HTMLElement | null;
     if (speedGroup) speedGroup.classList.add('inert');
-    const hide = ['planetarium-keys-hint', 'touch-flight-zone', 'planetarium-btn-land'];
+    const hide = ['touch-flight-zone', 'planetarium-btn-land'];
     for (const id of hide) {
       const el = document.getElementById(id);
       if (el) el.style.display = 'none';
@@ -23496,9 +23526,7 @@ export class PlanetariumMode {
       const el = document.getElementById(id);
       if (el) el.style.display = display;
     }
-    // Conditionally show touch/keyboard hints
-    const keysHint = document.getElementById('planetarium-keys-hint');
-    if (keysHint) keysHint.style.display = this.isTouchDevice ? 'none' : '';
+    // The touch flight zone exists only on a touch screen.
     const touchZone = document.getElementById('touch-flight-zone');
     if (touchZone) touchZone.style.display = this.isTouchDevice ? '' : 'none';
 

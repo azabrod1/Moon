@@ -52,6 +52,14 @@ const ALL = [
   { key: 'uranus-2028-01', name: 'Uranus', ms: 60_000, epochMs: Date.parse('2028-01-12T22:08:09.772Z') },
   { key: 'uranus-2029-06', name: 'Uranus', ms: 60_000, epochMs: Date.parse('2029-06-17T04:02:30.840Z') },
   { key: 'neptune-2027-09', name: 'Neptune', ms: 60_000, epochMs: Date.parse('2027-09-08T21:55:20.015Z') },
+  // The arrival rule's approach gate is this probe's own limit, 0.8 of the
+  // target's law, with no headroom. Here no lane is clean and the shipped
+  // lane's approach is modelled at 0.804, half lit at 90° off the Sun; with
+  // uranus-2030 (0.802) and neptune-2026-12 (0.813) it checks that the
+  // modelled approach and the flown glide agree right at the limit. Under a
+  // gate of 0.85 this date ships a lane 31.6° off that is modelled to crawl
+  // for 6 s after the pass.
+  { key: 'uranus-2031-12', name: 'Uranus', ms: 60_000, epochMs: Date.parse('2031-12-13T16:03:25.367Z') },
   { key: 'pluto', name: 'Pluto', ms: 45_000 },
   { key: 'io', name: 'Io', ms: 30_000, parent: 'Jupiter' },
   { key: 'ganymede', name: 'Ganymede', ms: 30_000, parent: 'Jupiter' },

@@ -8,9 +8,11 @@
  *
  * Except for the few small moons drawn as the lumps they are
  * (planetarium/world/moonShape): the renderer bends their spheres, while the
- * shadow and eclipse arithmetic keeps the sphere of their catalog radius. For
- * moons a few tens of kilometres long that moves a contact by seconds and
- * leaves the depth of a dip a little off, which nobody can see.
+ * shadow arithmetic (a moon in its planet's shadow, a moon's shadow on its
+ * planet) keeps the sphere of their catalog radius. For moons a few tens of
+ * kilometres long that moves a contact by seconds and leaves the depth of a
+ * dip a little off, which nobody can see. The Sun such a moon hides from the
+ * camera follows its drawn outline (planetarium/world/moonShapeCover).
  *
  * Look inside asks too (interior/InteriorScene): a giant is cut open as the
  * spheroid the planetarium draws, its layers flattened with it. Volume compare

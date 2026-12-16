@@ -33,7 +33,7 @@ import {
   type GeometryUpgrade } from './PlanetFactory';
 import { groundIndexOf, layGroundIndex, type GroundIndex } from './world/groundCull';
 import { buildFineSphereArrays } from './world/fineSphereArrays';
-import { moonShapeFor, moonShapeRadius, shapedFirstSegments, type MoonShape } from './world/moonShape';
+import { MOON_SHAPES, moonShapeFor, moonShapeRadius, shapedFirstSegments, type MoonShape } from './world/moonShape';
 import { setFineSphereRoundTrip, type FineSphereReply, type FineSphereRequest } from './world/fineSpheres';
 import {
   applyColorTierTexture,
@@ -1847,7 +1847,7 @@ describe('a moon that is not round', () => {
         const today = new THREE.SphereGeometry(moon.data.radiusAU, segments, segments / 2);
         expect({ name: moon.data.name, differs: differs(moon.mesh.geometry, today) })
           .toEqual({ name: moon.data.name, differs: [] });
-        expect(moon.shape === null, moon.data.name).toBe(!['Phobos', 'Deimos'].includes(moon.data.name));
+        expect(moon.shape === null, moon.data.name).toBe(!(moon.data.name in MOON_SHAPES));
       }
     }
   });

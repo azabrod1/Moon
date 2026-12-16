@@ -93,7 +93,20 @@ export interface MoonShapeRow {
 /**
  * The moons drawn with a shape. A row is added only with its published axes
  * and the moon's catalog entry must carry no photographed map: a map would be
- * stretched over a shape it was not measured on.
+ * stretched over a shape it was not measured on. One source per planet: Mars's
+ * moons from Ernst et al. 2023, Jupiter's from Thomas et al. 1998, Saturn's
+ * from Thomas et al. 2013.
+ *
+ * What the rows leave out, on purpose:
+ * - Pan and Atlas carry equatorial ridges that make them look like flying
+ *   saucers; they are drawn as plain flattened ellipsoids of the published
+ *   axes, which include the ridge, so they read as lenses.
+ * - Hyperion does not keep one face to Saturn; it tumbles. The app has no
+ *   spin for it, so it is drawn locked like the rest, long end toward Saturn.
+ * - The catalog keeps one radius per moon, and a shaped moon holds that
+ *   radius's volume at true size. Calypso's catalog radius (10.7 km) is from
+ *   an older fit than its axes (whose mean is 9.6 km), so at true size it is
+ *   drawn about 11% larger than measured; its proportions are the measured ones.
  *
  * Phobos's 0° longitude is its sub-Mars point and longitudes run west, as in
  * the USGS Gazetteer of Planetary Nomenclature, whose centre and width for
@@ -124,6 +137,149 @@ export const MOON_SHAPES: Readonly<Record<string, MoonShapeRow>> = {
       { latDeg: -35, lonWDeg: 240, radiusDeg: 70, height: 0.05 },
       { latDeg: 45, lonWDeg: 250, radiusDeg: 50, height: 0.03 },
       { latDeg: -20, lonWDeg: 60, radiusDeg: 45, height: 0.03 },
+    ],
+    craters: [],
+  },
+  Metis: {
+    axesKm: [30, 20, 17],
+    source: 'Thomas et al. 1998, as tabulated in Burns et al. 2004, Jupiter (Cambridge), ch. 11, Table 2',
+    lumps: [
+      { latDeg: 15, lonWDeg: 100, radiusDeg: 75, height: 0.06 },
+      { latDeg: -30, lonWDeg: 250, radiusDeg: 70, height: 0.05 },
+      { latDeg: 50, lonWDeg: 290, radiusDeg: 50, height: 0.04 },
+      { latDeg: -50, lonWDeg: 170, radiusDeg: 40, height: 0.035 },
+    ],
+    craters: [],
+  },
+  Amalthea: {
+    axesKm: [125, 73, 64],
+    source: 'Thomas et al. 1998, as tabulated in Burns et al. 2004, Jupiter (Cambridge), ch. 11, Table 2',
+    lumps: [
+      { latDeg: 5, lonWDeg: 95, radiusDeg: 80, height: 0.06 },
+      { latDeg: -25, lonWDeg: 260, radiusDeg: 70, height: 0.05 },
+      { latDeg: 40, lonWDeg: 200, radiusDeg: 45, height: 0.04 },
+      { latDeg: -55, lonWDeg: 40, radiusDeg: 40, height: 0.03 },
+    ],
+    craters: [],
+  },
+  Thebe: {
+    axesKm: [58, 49, 42],
+    source: 'Thomas et al. 1998, as tabulated in Burns et al. 2004, Jupiter (Cambridge), ch. 11, Table 2',
+    lumps: [
+      { latDeg: 20, lonWDeg: 110, radiusDeg: 70, height: 0.05 },
+      { latDeg: -35, lonWDeg: 240, radiusDeg: 65, height: 0.05 },
+      { latDeg: 45, lonWDeg: 320, radiusDeg: 45, height: 0.035 },
+      { latDeg: -40, lonWDeg: 150, radiusDeg: 40, height: 0.03 },
+    ],
+    craters: [],
+  },
+  Pan: {
+    axesKm: [17.2, 15.4, 10.4],
+    source: 'Thomas et al. 2013, Icarus 226:999, Table 1',
+    lumps: [
+      { latDeg: 10, lonWDeg: 90, radiusDeg: 70, height: 0.035 },
+      { latDeg: -10, lonWDeg: 270, radiusDeg: 70, height: 0.035 },
+      { latDeg: 40, lonWDeg: 180, radiusDeg: 40, height: 0.025 },
+      { latDeg: -40, lonWDeg: 20, radiusDeg: 40, height: 0.025 },
+    ],
+    craters: [],
+  },
+  Atlas: {
+    axesKm: [20.5, 17.8, 9.4],
+    source: 'Thomas et al. 2013, Icarus 226:999, Table 1',
+    lumps: [
+      { latDeg: 5, lonWDeg: 100, radiusDeg: 75, height: 0.04 },
+      { latDeg: -5, lonWDeg: 260, radiusDeg: 75, height: 0.04 },
+      { latDeg: 35, lonWDeg: 200, radiusDeg: 40, height: 0.025 },
+      { latDeg: -35, lonWDeg: 330, radiusDeg: 40, height: 0.025 },
+    ],
+    craters: [],
+  },
+  Prometheus: {
+    axesKm: [68.2, 41.6, 28.2],
+    source: 'Thomas et al. 2013, Icarus 226:999, Table 1',
+    lumps: [
+      { latDeg: 10, lonWDeg: 105, radiusDeg: 80, height: 0.06 },
+      { latDeg: -30, lonWDeg: 250, radiusDeg: 70, height: 0.05 },
+      { latDeg: 45, lonWDeg: 320, radiusDeg: 50, height: 0.04 },
+      { latDeg: -45, lonWDeg: 190, radiusDeg: 40, height: 0.035 },
+    ],
+    craters: [],
+  },
+  Pandora: {
+    axesKm: [52.2, 40.8, 31.5],
+    source: 'Thomas et al. 2013, Icarus 226:999, Table 1',
+    lumps: [
+      { latDeg: 20, lonWDeg: 85, radiusDeg: 75, height: 0.055 },
+      { latDeg: -25, lonWDeg: 265, radiusDeg: 70, height: 0.05 },
+      { latDeg: 50, lonWDeg: 210, radiusDeg: 45, height: 0.035 },
+      { latDeg: -45, lonWDeg: 320, radiusDeg: 40, height: 0.03 },
+    ],
+    craters: [],
+  },
+  Epimetheus: {
+    axesKm: [64.9, 57.3, 53],
+    source: 'Thomas et al. 2013, Icarus 226:999, Table 1',
+    lumps: [
+      { latDeg: 15, lonWDeg: 95, radiusDeg: 70, height: 0.04 },
+      { latDeg: 20, lonWDeg: 265, radiusDeg: 65, height: 0.04 },
+      { latDeg: -45, lonWDeg: 190, radiusDeg: 45, height: 0.03 },
+      { latDeg: -50, lonWDeg: 20, radiusDeg: 40, height: 0.025 },
+    ],
+    craters: [],
+  },
+  Janus: {
+    axesKm: [101.7, 93, 76.3],
+    source: 'Thomas et al. 2013, Icarus 226:999, Table 1',
+    lumps: [
+      { latDeg: 10, lonWDeg: 110, radiusDeg: 70, height: 0.035 },
+      { latDeg: -25, lonWDeg: 250, radiusDeg: 65, height: 0.035 },
+      { latDeg: 50, lonWDeg: 300, radiusDeg: 45, height: 0.025 },
+      { latDeg: -45, lonWDeg: 170, radiusDeg: 40, height: 0.025 },
+    ],
+    craters: [],
+  },
+  Telesto: {
+    axesKm: [16.3, 11.8, 9.8],
+    source: 'Thomas et al. 2013, Icarus 226:999, Table 1',
+    lumps: [
+      { latDeg: 15, lonWDeg: 90, radiusDeg: 75, height: 0.05 },
+      { latDeg: -30, lonWDeg: 250, radiusDeg: 70, height: 0.05 },
+      { latDeg: 45, lonWDeg: 180, radiusDeg: 45, height: 0.035 },
+      { latDeg: -40, lonWDeg: 330, radiusDeg: 40, height: 0.03 },
+    ],
+    craters: [],
+  },
+  Calypso: {
+    axesKm: [15.3, 9.3, 6.3],
+    source: 'Thomas et al. 2013, Icarus 226:999, Table 1',
+    lumps: [
+      { latDeg: 10, lonWDeg: 100, radiusDeg: 75, height: 0.05 },
+      { latDeg: -20, lonWDeg: 260, radiusDeg: 70, height: 0.045 },
+      { latDeg: 40, lonWDeg: 200, radiusDeg: 45, height: 0.03 },
+      { latDeg: -45, lonWDeg: 30, radiusDeg: 40, height: 0.03 },
+    ],
+    craters: [],
+  },
+  Helene: {
+    axesKm: [22.5, 19.6, 13.3],
+    source: 'Thomas et al. 2013, Icarus 226:999, Table 1',
+    lumps: [
+      { latDeg: 20, lonWDeg: 95, radiusDeg: 70, height: 0.045 },
+      { latDeg: -30, lonWDeg: 255, radiusDeg: 70, height: 0.04 },
+      { latDeg: 45, lonWDeg: 330, radiusDeg: 45, height: 0.03 },
+      { latDeg: -45, lonWDeg: 160, radiusDeg: 40, height: 0.03 },
+    ],
+    craters: [],
+  },
+  Hyperion: {
+    axesKm: [180.1, 133, 102.7],
+    source: 'Thomas et al. 2013, Icarus 226:999, Table 1',
+    lumps: [
+      { latDeg: 10, lonWDeg: 100, radiusDeg: 80, height: 0.06 },
+      { latDeg: -30, lonWDeg: 240, radiusDeg: 70, height: 0.055 },
+      { latDeg: 50, lonWDeg: 320, radiusDeg: 50, height: 0.045 },
+      { latDeg: -45, lonWDeg: 170, radiusDeg: 45, height: 0.04 },
     ],
     craters: [],
   },
@@ -387,7 +543,8 @@ export function meanCubedRadius(shape: MoonShape, n: number): number {
 }
 
 /** Cells a cube face is cut into for the ratio: about fourteen thousand
- *  directions, under a millisecond, and the ratio good to 1e-5. */
+ *  directions, under a millisecond, and the ratio good to about 1e-5 even
+ *  on the most stretched rows. */
 const RATIO_CELLS = 48;
 const ratioByKey = new Map<string, number>();
 

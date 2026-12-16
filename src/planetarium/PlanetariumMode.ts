@@ -24095,10 +24095,13 @@ export class PlanetariumMode {
     inp.targetPos.set(wp.x, wp.y, wp.z);
     inp.parentPos.set(parentPos.x, parentPos.y, parentPos.z);
     inp.orbitR = inp.targetPos.distanceTo(inp.parentPos);
-    // Live rendered radius (true size, or the render curve's size below the
-    // anchor) — the sphere the arriving player actually sees, same as the
-    // governor uses in forEachGovernedMoon.
-    inp.renderedR = mesh.data.radiusAU * mesh.mesh.scale.x;
+    // The rendered radius at the flying anchor — the sphere the arriving
+    // player sees, the one the mesh is scaled to on every flying frame. Read
+    // off the curve, not the mesh's live scale: the pilot asks before the
+    // frame's moon pass, so on the first frame after a take-off that scale
+    // still holds the landed view's anchor (true size after Look up, the
+    // observing anchor after the parent planet's orbit view).
+    inp.renderedR = this.renderedMoonSizeAU(mesh.data.radiusAU, parentBody.radiusAU, MOON_RENDER_ANCHOR_RATIO);
     inp.parentCollision = this.getPlanetCollisionRadius(
       parentBody.name,
       parentBody.radiusAU,

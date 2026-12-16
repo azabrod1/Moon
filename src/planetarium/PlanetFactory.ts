@@ -450,9 +450,13 @@ export interface GeometryUpgrade {
    *  only, never drawn, never uploaded. Emptied by the swap. */
   prebuilt: Array<PrebuiltSphere | undefined>;
   /** Spheres out at the worker, by index into `spheres`, with the leaf each
-   *  was asked for. A reply is taken only while its entry is still the one
-   *  it was sent with; the swap and a main-thread build clear entries. */
+   *  was asked for: at most one request per sphere, cleared when its reply
+   *  lands. A reply is taken only while its entry is still the one it was
+   *  sent with; the swap and a main-thread build clear entries. */
   inflight: Array<{ leaf: number | undefined } | undefined>;
+  /** Frames in a row the mode's per-frame pass has found the body not shown
+   *  (`geometryPrebuildShown`), up to the give-back's count; 0 while shown. */
+  hiddenPasses: number;
 }
 
 interface UpgradeSphere {
@@ -502,7 +506,7 @@ const GEOMETRY_PREBUILD_FOV_DEG = 60;
 export function makeGeometryUpgrade(
   spheres: readonly UpgradeSphere[],
 ): GeometryUpgrade {
-  return { spheres, applied: false, prebuilt: [], inflight: [] };
+  return { spheres, applied: false, prebuilt: [], inflight: [], hiddenPasses: 0 };
 }
 
 /**
@@ -604,25 +608,42 @@ export function wantsGeometryPrebuild(
  * frame (the arrival's warm-up), long before any ten radii, and that swap
  * built it on the spot. In the worker the sphere costs this thread only the
  * wrap, so it is asked for as soon as the moon is shown, and given back when
- * the moon stops being shown (`releaseGeometryPrebuild`), so the arrays held
- * are the shown system's alone: about 1.8 MB a moon. On the main thread, it
- * waits for the ten radii like any body.
+ * the moon stops being shown (`geometryPrebuildShown`), or as it lands if it
+ * was still out then, so the arrays held are the shown system's alone: about
+ * 1.8 MB a moon. A moon flickering in and out of view at a system's edge has
+ * one request out at a time, and keeps its sphere through a single hidden
+ * frame. On the main thread, it waits for the ten radii like any body.
  */
 function shapedOffThread(up: GeometryUpgrade): boolean {
   return fineSphereWorkerVerdict() === true && up.spheres.some((sphere) => !!sphere.shape);
 }
 
 /**
- * Give back a shaped moon's fine sphere built ahead of a swap that has not
- * come, when the moon stops being shown: arrays only, never drawn or
- * uploaded, and any reply still out is dropped when it lands. Showing the
- * moon again asks the worker again. Round bodies keep what they pre-built,
- * as they always have.
+ * Hidden passes in a row before a shaped moon's early sphere is given back.
+ * A moon at the edge of its system's range can drop out of view for single
+ * frames, and the worker answers within a frame: given back on the first
+ * hidden frame, its sphere was built again on every frame it was shown
+ * (sixty times in a hundred and twenty frames of flicker).
  */
-export function releaseGeometryPrebuild(up: GeometryUpgrade): void {
+const GIVE_BACK_AFTER_HIDDEN_PASSES = 2;
+
+/**
+ * Tell a body, from the mode's per-frame pass, whether it is shown. A shaped
+ * moon's fine sphere built ahead of a swap that has not come is given back on
+ * its second hidden frame in a row: arrays only, never drawn or uploaded. A
+ * request still out stays out, so the moon never has two: its reply is given
+ * back as it lands if the moon is given back by then, and taken if the moon
+ * is shown, instead of asking the worker a second time. Round bodies keep
+ * what they pre-built, as they always have.
+ */
+export function geometryPrebuildShown(up: GeometryUpgrade, shown: boolean): void {
+  if (shown) {
+    up.hiddenPasses = 0;
+    return;
+  }
   if (up.applied || !up.spheres.some((sphere) => !!sphere.shape)) return;
-  up.prebuilt.length = 0;
-  up.inflight.length = 0;
+  if (up.hiddenPasses < GIVE_BACK_AFTER_HIDDEN_PASSES) up.hiddenPasses++;
+  if (up.hiddenPasses >= GIVE_BACK_AFTER_HIDDEN_PASSES) up.prebuilt.length = 0;
 }
 
 /**
@@ -653,11 +674,23 @@ function sendNextSphere(up: GeometryUpgrade): boolean {
       leaf,
       ...(shape ? { shape } : {}),
     }).then((arrays) => {
-      if (up.inflight[i] !== job) return;
+      if (up.inflight[i] !== job) {
+        if (import.meta.env.DEV && arrays) smoothTraceEvent('warm', `${upgradeLabel(up)} fine sphere ${i} reply dropped (replaced)`);
+        return;
+      }
       up.inflight[i] = undefined;
       // A failure has turned the worker off; the next step builds this sphere
       // on the main thread. A leaf that changed while it was out sends it again.
-      if (!arrays || up.applied || sphere.groundLeaf !== leaf || (sphere.shape ?? undefined) !== shape) return;
+      if (!arrays || up.applied || sphere.groundLeaf !== leaf || (sphere.shape ?? undefined) !== shape) {
+        if (import.meta.env.DEV && arrays) smoothTraceEvent('warm', `${upgradeLabel(up)} fine sphere ${i} reply dropped (stale)`);
+        return;
+      }
+      // A shaped moon already given back gives its sphere back as it lands
+      // (geometryPrebuildShown); shown again, it asks again.
+      if (shape && up.hiddenPasses >= GIVE_BACK_AFTER_HIDDEN_PASSES) {
+        if (import.meta.env.DEV) smoothTraceEvent('warm', `${upgradeLabel(up)} fine sphere ${i} reply dropped (not shown)`);
+        return;
+      }
       const startMs = import.meta.env.DEV ? performance.now() : 0;
       up.prebuilt[i] = { geometry: markShaped(sphereFromArrays(arrays).geometry, shape), leaf };
       if (import.meta.env.DEV) {

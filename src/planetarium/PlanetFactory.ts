@@ -65,7 +65,7 @@ import { createEarthNightShellMaterial } from './world/earthNightMaterial';
 import { layGroundIndex } from './world/groundCull';
 import { buildFineSphereArrays, sphereFromArrays } from './world/fineSphereArrays';
 import { moonShapeFor, moonShapeLongRatio, shapedFirstSegments, type MoonShape } from './world/moonShape';
-import { buildFineSphereOffThread, fineSphereWorkerReady } from './world/fineSpheres';
+import { buildFineSphereOffThread, fineSphereWorkerReady, fineSphereWorkerVerdict } from './world/fineSpheres';
 import { smoothTraceEvent } from './smoothnessTrace';
 import { createLensShaderUniforms } from '../shared/three/lensShader';
 import { SITE_GROUND_RENDER_ORDER } from './world/siteGround';
@@ -435,6 +435,9 @@ export function loadTexture(
  * reply, the main-thread piece and the swap's on-the-spot build all go
  * through fineSphereArrays' one function. So the fine sphere that replaces
  * a shaped moon's first mesh is the same shape, finer, and never a ball.
+ * Its pre-build also starts sooner: with the worker, as soon as the moon is
+ * shown (`wantsGeometryPrebuild`), so a teleport's swap on its cut frame finds
+ * it built.
  */
 export interface GeometryUpgrade {
   /** Every mesh whose silhouette is this body's silhouette, each with the
@@ -588,8 +591,38 @@ export function wantsGeometryPrebuild(
   displayFovDeg: number,
 ): boolean {
   if (up.applied) return false;
+  if (shapedOffThread(up)) return nextGeometryPiece(up) !== -1;
   const magnification = Math.max(1, GEOMETRY_PREBUILD_FOV_DEG / displayFovDeg);
   return distanceRadii <= GEOMETRY_PREBUILD_WITHIN_RADII * magnification && nextGeometryPiece(up) !== -1;
+}
+
+/**
+ * A moon that is not round, with its fine sphere built in the worker. Its
+ * sphere is bent as well as built, the dearest piece there is on this thread
+ * (several milliseconds, twice a plain sphere's), and the ten-radii start
+ * does not cover it: a teleport to a moon swaps its fine sphere in on the cut
+ * frame (the arrival's warm-up), long before any ten radii, and that swap
+ * built it on the spot. In the worker the sphere costs this thread only the
+ * wrap, so it is asked for as soon as the moon is shown, and given back when
+ * the moon stops being shown (`releaseGeometryPrebuild`), so the arrays held
+ * are the shown system's alone: about 1.8 MB a moon. On the main thread, it
+ * waits for the ten radii like any body.
+ */
+function shapedOffThread(up: GeometryUpgrade): boolean {
+  return fineSphereWorkerVerdict() === true && up.spheres.some((sphere) => !!sphere.shape);
+}
+
+/**
+ * Give back a shaped moon's fine sphere built ahead of a swap that has not
+ * come, when the moon stops being shown: arrays only, never drawn or
+ * uploaded, and any reply still out is dropped when it lands. Showing the
+ * moon again asks the worker again. Round bodies keep what they pre-built,
+ * as they always have.
+ */
+export function releaseGeometryPrebuild(up: GeometryUpgrade): void {
+  if (up.applied || !up.spheres.some((sphere) => !!sphere.shape)) return;
+  up.prebuilt.length = 0;
+  up.inflight.length = 0;
 }
 
 /**

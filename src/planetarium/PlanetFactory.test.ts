@@ -16,6 +16,7 @@ import {
   markStreamedGround,
   needsGeometryUpgrade,
   prebuildGeometryStep,
+  releaseGeometryPrebuild,
   shapeMoonGeometry,
   sphereWidthSegments,
   synthCraterShare,
@@ -34,7 +35,7 @@ import {
 import { groundIndexOf, layGroundIndex, type GroundIndex } from './world/groundCull';
 import { buildFineSphereArrays } from './world/fineSphereArrays';
 import { MOON_SHAPES, moonShapeFor, moonShapeRadius, shapedFirstSegments, type MoonShape } from './world/moonShape';
-import { setFineSphereRoundTrip, type FineSphereReply, type FineSphereRequest } from './world/fineSpheres';
+import { fineSphereWorkerReady, setFineSphereRoundTrip, type FineSphereReply, type FineSphereRequest } from './world/fineSpheres';
 import {
   applyColorTierTexture,
   applyNormalTierTexture,
@@ -1949,6 +1950,81 @@ describe('a moon that is not round', () => {
     } finally {
       setFineSphereRoundTrip(null);
     }
+  });
+
+  describe('built ahead in the worker', () => {
+    // The worker stand-in answers on request, as the off-thread tests above do.
+    let queue: Array<{ request: FineSphereRequest; resolve: (reply: FineSphereReply) => void }>;
+    const settled = () => new Promise((r) => setTimeout(r, 0));
+    async function answerAll(): Promise<void> {
+      while (queue.length) {
+        const { request, resolve } = queue.shift()!;
+        resolve({ ok: true, arrays: buildFineSphereArrays(request.radius, request.width, request.height, request.leaf, request.shape), buildMs: 0 });
+        await settled();
+      }
+    }
+    beforeEach(() => {
+      queue = [];
+      setFineSphereRoundTrip((request) => new Promise((resolve) => queue.push({ request, resolve })));
+    });
+    afterEach(() => setFineSphereRoundTrip(null));
+
+    it('asks for a shaped moon\'s fine sphere as soon as it is shown, at any distance; a round one still waits for ten radii', async () => {
+      const { phobos } = marsMoons();
+      const io = createMoonMeshes('Jupiter').find((m) => m.data.name === 'Io')!;
+      expect(prebuildGeometryStep(phobos.geometryUpgrade)).toBe(false); // the probe goes out
+      await answerAll();
+      expect(wantsGeometryPrebuild(phobos.geometryUpgrade, 1e6, 60)).toBe(true);
+      expect(wantsGeometryPrebuild(io.geometryUpgrade, 1e6, 60)).toBe(false);
+      expect(wantsGeometryPrebuild(io.geometryUpgrade, GEOMETRY_PREBUILD_WITHIN_RADII, 60)).toBe(true);
+      expect(prebuildGeometryStep(phobos.geometryUpgrade)).toBe(true);
+      await answerAll();
+      expect(wantsGeometryPrebuild(phobos.geometryUpgrade, 1e6, 60)).toBe(false); // built
+      // The swap then has nothing left to build.
+      const built = phobos.geometryUpgrade.prebuilt[0]!.geometry;
+      expect(upgradeGeometryOnApproach(phobos.geometryUpgrade, Infinity)).toBe(true);
+      expect(phobos.mesh.geometry).toBe(built);
+    });
+
+    it('waits for ten radii like any body when the fine spheres are built on this thread', () => {
+      setFineSphereRoundTrip(null); // no Worker in node: the verdict is the main thread
+      const { phobos } = marsMoons();
+      expect(fineSphereWorkerReady()).toBe(false);
+      expect(wantsGeometryPrebuild(phobos.geometryUpgrade, 1e6, 60)).toBe(false);
+      expect(wantsGeometryPrebuild(phobos.geometryUpgrade, GEOMETRY_PREBUILD_WITHIN_RADII, 60)).toBe(true);
+    });
+
+    it('gives a shaped moon\'s early sphere back when it stops being shown, and drops a reply still out', async () => {
+      const { phobos, deimos } = marsMoons();
+      prebuildGeometryStep(phobos.geometryUpgrade);
+      await answerAll(); // the probe
+      prebuildGeometryStep(phobos.geometryUpgrade);
+      await answerAll();
+      expect(phobos.geometryUpgrade.prebuilt[0]).toBeDefined();
+      releaseGeometryPrebuild(phobos.geometryUpgrade);
+      expect(phobos.geometryUpgrade.prebuilt).toEqual([]);
+      // A reply that lands after the release is not taken.
+      prebuildGeometryStep(deimos.geometryUpgrade);
+      expect(queue).toHaveLength(1);
+      releaseGeometryPrebuild(deimos.geometryUpgrade);
+      await answerAll();
+      expect(deimos.geometryUpgrade.prebuilt).toEqual([]);
+      expect(deimos.geometryUpgrade.inflight).toEqual([]);
+      // Shown again, it is asked for again.
+      expect(wantsGeometryPrebuild(deimos.geometryUpgrade, 1e6, 60)).toBe(true);
+    });
+
+    it('leaves a round body\'s pre-built sphere alone', async () => {
+      const io = createMoonMeshes('Jupiter').find((m) => m.data.name === 'Io')!;
+      prebuildGeometryStep(io.geometryUpgrade);
+      await answerAll(); // the probe
+      prebuildGeometryStep(io.geometryUpgrade);
+      await answerAll();
+      const built = io.geometryUpgrade.prebuilt[0];
+      expect(built).toBeDefined();
+      releaseGeometryPrebuild(io.geometryUpgrade);
+      expect(io.geometryUpgrade.prebuilt[0]).toBe(built);
+    });
   });
 
   it('draws a moon round for the session when its shape fails to build', () => {

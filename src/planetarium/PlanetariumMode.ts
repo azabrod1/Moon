@@ -40,7 +40,7 @@ import {
   LIGHT_SPEED_AU_PER_S,
   LIGHT_SPEED_KM_PER_S,
 } from './planets/planetData';
-import { applySunGlowTier, createAtmosphereMaterial, createMoonMeshes, lodMeasurementRelevant, markStreamedGround, prebuildGeometryStep, setWarmEligibleMoonParents, shapeMoonGeometry, sphereWidthSegments, upgradeGeometryOnApproach, wantsGeometryPrebuild, ATMOSPHERES, ATMOSPHERE_SHELL_SCALES, type MoonMesh, type PlanetMesh } from './PlanetFactory';
+import { applySunGlowTier, createAtmosphereMaterial, createMoonMeshes, lodMeasurementRelevant, markStreamedGround, prebuildGeometryStep, releaseGeometryPrebuild, setWarmEligibleMoonParents, shapeMoonGeometry, sphereWidthSegments, upgradeGeometryOnApproach, wantsGeometryPrebuild, ATMOSPHERES, ATMOSPHERE_SHELL_SCALES, type MoonMesh, type PlanetMesh } from './PlanetFactory';
 import { moonShapeAreaRadius, moonShapeLongRatio } from './world/moonShape';
 import { PLANET_TEXTURE_FILES, SwapSlot, abandonDiscretionaryRelease, abandonReleaseWithoutReason, handBackFor, appliedNormalHeldBytes, appliedTierHeldBytes, armArrivalWarmGoal, arrivalUpgradeTier, arrivalWarmGoalsExpired, bindKtx2TierLoader, bindTierAdmission, canAttempt, cancelTextureUpgrade, disarmArrivalWarmGoal, earnedUpgradeTier, expireTierRelease, ladderMapReferenceWidth, materialColorMap, needsUpgradeCover, normalUpgradePending, pumpArrivalWarmGoal, reachableTopTier, releaseCandidate, releaseExpired, releaseOffer, resolveTierFile, resolveUpgradeTier, tierUploadBytes, trackReleaseBand, upgradeComplete, upgradeNormalOnApproach, upgradeTextureOnApproach, UPGRADE_TRIGGER_FRACTION, type HandBack, type NormalUpgrade, type TextureUpgrade, type TierAdmission } from './world/textureLadder';
 import type { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
@@ -6292,6 +6292,10 @@ export class PlanetariumMode {
         // moon can't legitimately span the viewport anyway.
         if (!m.mesh.visible) {
           this.dropSurfaceDetail(m.data.name, m.mesh.material as THREE.Material);
+          // A shaped moon's fine sphere is built ahead as soon as it is shown
+          // (PlanetFactory's wantsGeometryPrebuild); a moon no longer shown
+          // gives those arrays back.
+          releaseGeometryPrebuild(m.geometryUpgrade);
           continue;
         }
         const ups = m.textureUpgrades;

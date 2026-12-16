@@ -76,6 +76,28 @@ describe('tidalLockQuaternion', () => {
     expect(x.clone().cross(y).angleTo(z)).toBeLessThan(1e-9);
   });
 
+  it('puts a prograde moon\'s leading side on mesh +Z and its north on +Y', () => {
+    // world/moonShape places shapes in this frame: the long axis on +X, the
+    // polar one on +Y, and a west longitude of 90° (the leading point of a
+    // synchronous moon) on +Z. The orbit normal is the seam's, so +Z is the
+    // way the moon is moving only if that normal is r × v; checked here
+    // against the moon's own motion over a minute. +Y is the normal made
+    // square to the sub-planet direction: the seam's normal is the mean
+    // elements', a degree or so off the corrected orbit's.
+    for (const [moon, parent] of [['Phobos', 'Mars'], ['Deimos', 'Mars'], ['Io', 'Jupiter']]) {
+      const { offset, normal } = seam(moon, parent);
+      const later = new THREE.Vector3();
+      computeMoonOffsetEquatorialAU(moon, parent, UTC + 60_000, later);
+      const motion = later.sub(offset).normalize();
+      const q = new THREE.Quaternion();
+      expect(tidalLockQuaternion(offset, normal, q)).toBe(true);
+      const leading = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+      const north = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+      expect(leading.dot(motion), moon).toBeGreaterThan(0.999);
+      expect(north.dot(normal), moon).toBeGreaterThan(0.999);
+    }
+  });
+
   it('refuses degenerate geometry instead of writing a broken pose', () => {
     const q = new THREE.Quaternion(0, 0, 0, 1);
     expect(tidalLockQuaternion(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 1, 0), q))

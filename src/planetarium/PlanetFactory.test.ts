@@ -16,6 +16,7 @@ import {
   markStreamedGround,
   needsGeometryUpgrade,
   prebuildGeometryStep,
+  shapeMoonGeometry,
   sphereWidthSegments,
   synthCraterShare,
   upgradeGeometryOnApproach,
@@ -32,6 +33,7 @@ import {
   type GeometryUpgrade } from './PlanetFactory';
 import { groundIndexOf, layGroundIndex, type GroundIndex } from './world/groundCull';
 import { buildFineSphereArrays } from './world/fineSphereArrays';
+import { moonShapeFor, moonShapeRadius, shapedFirstSegments, type MoonShape } from './world/moonShape';
 import { setFineSphereRoundTrip, type FineSphereReply, type FineSphereRequest } from './world/fineSpheres';
 import {
   applyColorTierTexture,
@@ -1797,6 +1799,174 @@ describe('fine spheres built ahead of the swap', () => {
       expect(up.prebuilt[0]!.leaf).toBe(GROUND_LEAF_SEGMENTS);
       expect(prebuildGeometryStep(up)).toBe(false);
     });
+  });
+});
+
+describe('a moon that is not round', () => {
+  const bytesOf = (array: ArrayLike<number> & { buffer: ArrayBufferLike; byteOffset: number; byteLength: number }) =>
+    Buffer.from(array.buffer, array.byteOffset, array.byteLength);
+  /** Which of position, normal, uv, index and parameters differ in bytes. */
+  function differs(a: THREE.BufferGeometry, b: THREE.BufferGeometry): string[] {
+    const out: string[] = [];
+    for (const name of ['position', 'normal', 'uv']) {
+      const x = a.getAttribute(name).array as Float32Array;
+      const y = b.getAttribute(name).array as Float32Array;
+      if (x.constructor !== y.constructor || !bytesOf(x).equals(bytesOf(y))) out.push(name);
+    }
+    const ia = a.index!.array as Uint16Array;
+    const ib = b.index!.array as Uint16Array;
+    if (ia.constructor !== ib.constructor || !bytesOf(ia).equals(bytesOf(ib))) out.push('index');
+    if (JSON.stringify((a as THREE.SphereGeometry).parameters) !== JSON.stringify((b as THREE.SphereGeometry).parameters)) {
+      out.push('parameters');
+    }
+    return out;
+  }
+  /** Mars's moons as the app creates them, Phobos and Deimos shaped. */
+  function marsMoons() {
+    const moons = createMoonMeshes('Mars');
+    return { phobos: moons.find((m) => m.data.name === 'Phobos')!, deimos: moons.find((m) => m.data.name === 'Deimos')! };
+  }
+  /** Every vertex sits at f(direction) times the radius, the direction being
+   *  three's own sphere's. */
+  function isShaped(geometry: THREE.BufferGeometry, shape: MoonShape, radius: number, width: number): boolean {
+    const plain = new THREE.SphereGeometry(radius, width, width / 2);
+    const p = geometry.getAttribute('position').array as Float32Array;
+    const p0 = plain.getAttribute('position').array as Float32Array;
+    const n0 = plain.getAttribute('normal').array as Float32Array;
+    for (let i = 0; i < p.length; i += 3) {
+      const f = moonShapeRadius(shape, n0[i], n0[i + 1], n0[i + 2]);
+      for (let k = 0; k < 3; k++) if (p[i + k] !== Math.fround(p0[i + k] * f)) return false;
+    }
+    return differs(geometry, plain).every((d) => d === 'position' || d === 'normal');
+  }
+
+  it('creates every moon at boot as today\'s plain sphere, shaped or not', () => {
+    for (const planet of PLANETS) {
+      for (const moon of createMoonMeshes(planet.name)) {
+        const segments = moon.data.radiusKm > 1000 ? 64 : 48;
+        const today = new THREE.SphereGeometry(moon.data.radiusAU, segments, segments / 2);
+        expect({ name: moon.data.name, differs: differs(moon.mesh.geometry, today) })
+          .toEqual({ name: moon.data.name, differs: [] });
+        expect(moon.shape === null, moon.data.name).toBe(!['Phobos', 'Deimos'].includes(moon.data.name));
+      }
+    }
+  });
+
+  it('gives a round moon no shape step and the same fine sphere as before', () => {
+    const io = createMoonMeshes('Jupiter').find((m) => m.data.name === 'Io')!;
+    const before = io.mesh.geometry;
+    expect(shapeMoonGeometry(io)).toBe(false);
+    expect(io.mesh.geometry).toBe(before);
+    expect(upgradeGeometryOnApproach(io.geometryUpgrade, Infinity)).toBe(true);
+    const today = new THREE.SphereGeometry(io.data.radiusAU, 256, 128);
+    expect(differs(io.mesh.geometry, today)).toEqual([]);
+    expect(io.mesh.geometry.userData.moonShape).toBeUndefined();
+  });
+
+  it('builds the shaped first mesh at the paint step, once', () => {
+    const { phobos } = marsMoons();
+    const plain = phobos.mesh.geometry;
+    const plainDisposed = watchDispose(plain);
+    expect(shapeMoonGeometry(phobos)).toBe(true);
+    const first = phobos.mesh.geometry;
+    expect(plainDisposed()).toBe(true);
+    expect(sphereWidthSegments(phobos.mesh)).toBe(shapedFirstSegments(phobos.shape!));
+    expect(isShaped(first, phobos.shape!, phobos.data.radiusAU, 68)).toBe(true);
+    expect(first.userData.moonShape).toBe('Phobos:full');
+    // Again, as the gate and a repaint would: nothing.
+    const firstDisposed = watchDispose(first);
+    expect(shapeMoonGeometry(phobos)).toBe(false);
+    expect(phobos.mesh.geometry).toBe(first);
+    expect(firstDisposed()).toBe(false);
+  });
+
+  it('never replaces a fine sphere: a repaint after a lost context leaves it alone', () => {
+    const { phobos } = marsMoons();
+    shapeMoonGeometry(phobos);
+    expect(upgradeGeometryOnApproach(phobos.geometryUpgrade, Infinity)).toBe(true);
+    const fine = phobos.mesh.geometry;
+    const fineDisposed = watchDispose(fine);
+    expect(isShaped(fine, phobos.shape!, phobos.data.radiusAU, 256)).toBe(true);
+    // What invalidateRtPaintedMoons does, then the repaint's shape step.
+    phobos.painted = false;
+    expect(shapeMoonGeometry(phobos)).toBe(false);
+    expect(phobos.mesh.geometry).toBe(fine);
+    expect(fineDisposed()).toBe(false);
+    expect(sphereWidthSegments(phobos.mesh)).toBe(256);
+  });
+
+  it('leaves a moon swapped before its first paint on its shaped fine sphere', () => {
+    // An arrival that forced the swap before the paint: the swap built the
+    // fine sphere shaped, and the paint step has nothing to do.
+    const { deimos } = marsMoons();
+    expect(upgradeGeometryOnApproach(deimos.geometryUpgrade, Infinity)).toBe(true);
+    const fine = deimos.mesh.geometry;
+    expect(isShaped(fine, deimos.shape!, deimos.data.radiusAU, 256)).toBe(true);
+    expect(shapeMoonGeometry(deimos)).toBe(false);
+    expect(deimos.mesh.geometry).toBe(fine);
+  });
+
+  it('builds the same shaped fine sphere on the spot, as a main-thread piece and from the worker', async () => {
+    const onTheSpot = marsMoons().phobos;
+    shapeMoonGeometry(onTheSpot);
+    upgradeGeometryOnApproach(onTheSpot.geometryUpgrade, Infinity);
+
+    const piece = marsMoons().phobos;
+    shapeMoonGeometry(piece);
+    // No worker in node: the pre-build runs here, one piece.
+    expect(prebuildGeometryStep(piece.geometryUpgrade)).toBe(true);
+    expect(prebuildGeometryStep(piece.geometryUpgrade)).toBe(false);
+    upgradeGeometryOnApproach(piece.geometryUpgrade, Infinity);
+
+    // The worker's path: the request crosses by structured clone, as a
+    // postMessage does, and is built by the worker's own function.
+    const asked: FineSphereRequest[] = [];
+    setFineSphereRoundTrip(async (request) => {
+      const sent = structuredClone(request);
+      asked.push(sent);
+      return {
+        ok: true,
+        arrays: buildFineSphereArrays(sent.radius, sent.width, sent.height, sent.leaf, sent.shape),
+        buildMs: 0,
+      } satisfies FineSphereReply;
+    });
+    try {
+      const worker = marsMoons().phobos;
+      shapeMoonGeometry(worker);
+      expect(prebuildGeometryStep(worker.geometryUpgrade)).toBe(false); // the probe goes out
+      await new Promise((r) => setTimeout(r, 0));
+      expect(prebuildGeometryStep(worker.geometryUpgrade)).toBe(true); // the sphere goes out
+      await new Promise((r) => setTimeout(r, 0));
+      expect(asked[1].shape).toEqual(worker.shape);
+      expect(worker.geometryUpgrade.prebuilt[0]!.geometry.userData.moonShape).toBe('Phobos:full');
+      upgradeGeometryOnApproach(worker.geometryUpgrade, Infinity);
+
+      for (const [name, moon] of [['piece', piece], ['worker', worker]] as const) {
+        expect({ name, differs: differs(moon.mesh.geometry, onTheSpot.mesh.geometry) }).toEqual({ name, differs: [] });
+        expect(moon.mesh.geometry.userData.moonShape, name).toBe('Phobos:full');
+      }
+      expect(isShaped(onTheSpot.mesh.geometry, onTheSpot.shape!, onTheSpot.data.radiusAU, 256)).toBe(true);
+    } finally {
+      setFineSphereRoundTrip(null);
+    }
+  });
+
+  it('draws a moon round for the session when its shape fails to build', () => {
+    const { phobos } = marsMoons();
+    const plain = phobos.mesh.geometry;
+    const broken = { ...phobos.shape! } as MoonShape;
+    Object.defineProperty(broken, 'lumps', { get() { throw new Error('boom'); } });
+    phobos.shape = broken;
+    phobos.geometryUpgrade.spheres.forEach((sphere) => { (sphere as { shape?: MoonShape | null }).shape = broken; });
+    expect(shapeMoonGeometry(phobos)).toBe(false);
+    expect(phobos.shape).toBeNull();
+    expect(phobos.mesh.geometry).toBe(plain);
+    upgradeGeometryOnApproach(phobos.geometryUpgrade, Infinity);
+    expect(differs(phobos.mesh.geometry, new THREE.SphereGeometry(phobos.data.radiusAU, 256, 128))).toEqual([]);
+  });
+
+  it('resolves the shape for the switch the page was opened with', () => {
+    expect(moonShapeFor('Phobos')?.key).toBe('Phobos:full');
   });
 });
 

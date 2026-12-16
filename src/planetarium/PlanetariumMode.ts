@@ -40,7 +40,8 @@ import {
   LIGHT_SPEED_AU_PER_S,
   LIGHT_SPEED_KM_PER_S,
 } from './planets/planetData';
-import { applySunGlowTier, createAtmosphereMaterial, createMoonMeshes, lodMeasurementRelevant, markStreamedGround, prebuildGeometryStep, setWarmEligibleMoonParents, sphereWidthSegments, upgradeGeometryOnApproach, wantsGeometryPrebuild, ATMOSPHERES, ATMOSPHERE_SHELL_SCALES, type MoonMesh, type PlanetMesh } from './PlanetFactory';
+import { applySunGlowTier, createAtmosphereMaterial, createMoonMeshes, lodMeasurementRelevant, markStreamedGround, prebuildGeometryStep, setWarmEligibleMoonParents, shapeMoonGeometry, sphereWidthSegments, upgradeGeometryOnApproach, wantsGeometryPrebuild, ATMOSPHERES, ATMOSPHERE_SHELL_SCALES, type MoonMesh, type PlanetMesh } from './PlanetFactory';
+import { moonShapeAreaRadius, moonShapeLongRatio } from './world/moonShape';
 import { PLANET_TEXTURE_FILES, SwapSlot, abandonDiscretionaryRelease, abandonReleaseWithoutReason, handBackFor, appliedNormalHeldBytes, appliedTierHeldBytes, armArrivalWarmGoal, arrivalUpgradeTier, arrivalWarmGoalsExpired, bindKtx2TierLoader, bindTierAdmission, canAttempt, cancelTextureUpgrade, disarmArrivalWarmGoal, earnedUpgradeTier, expireTierRelease, ladderMapReferenceWidth, materialColorMap, needsUpgradeCover, normalUpgradePending, pumpArrivalWarmGoal, reachableTopTier, releaseCandidate, releaseExpired, releaseOffer, resolveTierFile, resolveUpgradeTier, tierUploadBytes, trackReleaseBand, upgradeComplete, upgradeNormalOnApproach, upgradeTextureOnApproach, UPGRADE_TRIGGER_FRACTION, type HandBack, type NormalUpgrade, type TextureUpgrade, type TierAdmission } from './world/textureLadder';
 import type { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { AIR_LOOKUP_RADIUS, MAX_MOON_SHADOWS, NIGHT_FILL, NIGHT_LIFT_STRENGTH, advanceSurfaceAir, applyNightLift, nightLiftUniform, beamShoulderInForce, bindSurfaceAir, clearSurfaceAir, cloudShadowShared, cloudShadowsOn, cloudShadowUniforms, holdSeaCloudCut, seaAxisOn, seaBeamOn, seaWindOn, seatSurfaceLook, setCloudShadowDrift, setSurfaceSynthesis, settleSurfaceAir, sunPathOn, surfaceReliefKind, surfaceShadingArgsOf, type SurfaceShadingFx } from './world/surfaceShading';
@@ -51,7 +52,7 @@ import type { CloudFieldSession } from './world/cloudFieldSession';
 import { MOONLIGHT_SOURCES, moonIrradiance } from './world/nightSources';
 import { bindSlicedUploader, bindTextureWarmer, invalidateTextureWarmCache, pumpTextureWarmQueue, queueTextureWarm, textureWarmQueueDepth, warmBudgetMs } from './world/textureWarmer';
 import { beginSlicedUpload, ktx2TranscodeFormats, probeCompressedBands, stepSlicedUpload } from './world/slicedUpload';
-import { smoothTraceVeil } from './smoothnessTrace';
+import { smoothTraceEvent, smoothTraceVeil } from './smoothnessTrace';
 import {
   GROUND_LEAF_SEGMENTS, SECTOR_NIGHT_SETS, SECTOR_SETS, SectorStreamer, sectorFamilyKey,
   type SectorMeasure, type SectorStats,
@@ -325,7 +326,7 @@ import {
   MOON_RENDER_ANCHOR_RATIO,
   MOON_RENDER_ANCHOR_RATIO_OBSERVING,
   MOON_RENDER_GAMMA,
-  renderedMoonRadiusAU,
+  drawnMoonRadiusAU,
 } from './moonRenderSize';
 import {
   advanceDiamondRing,
@@ -1866,6 +1867,8 @@ export class PlanetariumMode {
    *  player distance / visibility threshold are in hand. */
   private moonSystemEdgeFade = new Map<string, number>();
   private tmpDotMoonPos = new THREE.Vector3();
+  private tmpOutlineView = new THREE.Vector3();
+  private tmpOutlineQuat = new THREE.Quaternion();
   /** Parent planet's world position for the dot pass, seeded once per planet so
    *  the per-moon proximity release reads it without clobbering tmpDotMoonPos. */
   private tmpDotParentPos = new THREE.Vector3();
@@ -3097,8 +3100,20 @@ export class PlanetariumMode {
     // GPU moon-texture painter (synchronous CPU fallback inside). Inject its
     // paint into the lazy painter; MoonPainter's queue + the visibility gate +
     // the arrival veil are unchanged — only the per-moon paint moves to the GPU.
+    // A moon that is not round is bent into its shape first (world/moonShape):
+    // the paint is the gate that shows a moon, so it is never shown round and
+    // then bent, and the shape is paid where the texture is, in the background
+    // drain or under the arrival veil, never at boot. The step is idempotent,
+    // so a repaint after a lost context leaves the geometry alone.
     this.moonTexturer = new ProceduralMoonTexturer(renderer);
-    this.moonPainter = new MoonPainter(this.moonTexturer.paint);
+    const texturer = this.moonTexturer;
+    this.moonPainter = new MoonPainter((moon) => {
+      const startMs = import.meta.env.DEV ? performance.now() : 0;
+      if (shapeMoonGeometry(moon) && import.meta.env.DEV) {
+        smoothTraceEvent('warm', `${moon.data.name} shape`, performance.now() - startMs);
+      }
+      texturer.paint(moon);
+    });
     // Half tables and two scattering orders on anything that is not a desktop.
     // That is a WORK argument, not a memory one — the bake is a few hundred
     // layer draws and ~10^9 dependent fetches — so it is asked of the device
@@ -6643,10 +6658,16 @@ export class PlanetariumMode {
           distAU > 0 ? -(sdx * dx + sdy * dy + sdz * dz) / (sunDistAU * distAU) : 1;
 
         const renderedR = m.data.radiusAU * m.mesh.scale.x;
+        // A moon that is not round covers less than the ball it is drawn
+        // inside: its dot shines, and hands off at the size, of a disc with
+        // the area of its outline from here. 1 for a round moon.
+        const areaScale = this.moonOutlineAreaRadius(m, this.tmpDotMoonPos, cam);
+        const outlineR = renderedR * areaScale;
         // Through the shared per-frame cache: the dots run first in the frame,
         // so this is the measurement the occluder, label and pick passes reuse
-        // instead of re-projecting the same 32 rays per moon.
-        const discPx = this.moonEffScreenProjection(m, this.tmpDotMoonPos, renderedR).radiusPx * 2;
+        // instead of re-projecting the same 32 rays per moon. It stays the
+        // ball's, which is what those passes ask for.
+        const discPx = this.moonEffScreenProjection(m, this.tmpDotMoonPos, renderedR).radiusPx * 2 * areaScale;
         const albedo = albedoProxyFromColor(m.data.color, params);
         const shade = m.dotSunVisibleFraction ?? 1;
 
@@ -6659,7 +6680,7 @@ export class PlanetariumMode {
         const parentFade = parentDominanceFade(parentDiscPx, proximityRatio, params);
 
         const v = moonDotVisual(
-          renderedR,
+          outlineR,
           distAU,
           sunDistAU,
           phaseCos,
@@ -6681,7 +6702,7 @@ export class PlanetariumMode {
         // reach it and retire the name honestly. Its own scratch object: `v`
         // still has to feed the GPU write below.
         const lit = moonDotVisual(
-          renderedR,
+          outlineR,
           distAU,
           sunDistAU,
           1,
@@ -6744,6 +6765,22 @@ export class PlanetariumMode {
       }
     }
     this.moonDots.flush();
+  }
+
+  /**
+   * A shaped moon's outline seen from `from` (world), as the radius of a disc
+   * with its area over the radius of the ball it is drawn inside: what its dot
+   * and its cover of the Sun read, so neither is the ball's. 1 for a round
+   * moon. The moon's own orientation turns the sight line into its frame.
+   */
+  private moonOutlineAreaRadius(m: MoonMesh, moonWorld: THREE.Vector3, from: THREE.Vector3): number {
+    if (!m.shape) return 1;
+    const view = this.tmpOutlineView.copy(from).sub(moonWorld);
+    const length = view.length();
+    if (!(length > 0)) return 1;
+    m.mesh.getWorldQuaternion(this.tmpOutlineQuat).invert();
+    view.multiplyScalar(1 / length).applyQuaternion(this.tmpOutlineQuat);
+    return moonShapeAreaRadius(m.shape, view.x, view.y, view.z);
   }
 
   /** A planet's apparent magnitude from the camera, the planet at the scene
@@ -7070,9 +7107,21 @@ export class PlanetariumMode {
 
   /** Every controller consumer of a rendered moon size resolves through here,
    *  so the dev γ override reaches the mesh, labels, framing, and arrivals
-   *  alike (meshes re-scale on the next updateMoonPositions pass). */
-  private renderedMoonSizeAU(trueRadiusAU: number, parentRadiusAU: number, anchorRatio: number): number {
-    return renderedMoonRadiusAU(trueRadiusAU, parentRadiusAU, anchorRatio, this.devMoonGamma ?? MOON_RENDER_GAMMA);
+   *  alike (meshes re-scale on the next updateMoonPositions pass).
+   *
+   *  `longRatio` is a shaped moon's long tip over its mean radius
+   *  (world/moonShape), passed by the mesh's scale write and by every reader
+   *  that measures the moon as drawn at the live anchor, so all of them agree
+   *  with the mesh in Look up, where the moon is drawn at true size. The
+   *  callers that size an arrival or the governor at the flying anchor leave
+   *  it out: there the curve is far past every shaped moon's tip, so the
+   *  number is the same either way (pinned in moonRenderSize.test). */
+  private renderedMoonSizeAU(
+    trueRadiusAU: number, parentRadiusAU: number, anchorRatio: number, longRatio = 1,
+  ): number {
+    return drawnMoonRadiusAU(
+      trueRadiusAU, parentRadiusAU, anchorRatio, longRatio, this.devMoonGamma ?? MOON_RENDER_GAMMA,
+    );
   }
 
   devSetMoonSizeGamma(gamma: number | null): void {
@@ -7895,8 +7944,13 @@ export class PlanetariumMode {
         // smaller when focused on the parent planet, none in surface view
         // where angular sizes must be real (an Io silhouette on the Sun must
         // be Io-sized).
+        // A moon that is not round is drawn inside the same ball: its long tip
+        // at the curve's radius, or at its true-size tip where that is larger
+        // (only at true size; see moonRenderSize's drawnMoonRadiusAU).
         const anchor = this.moonRenderAnchorRatio(planet.data.name);
-        m.mesh.scale.setScalar(this.renderedMoonSizeAU(m.data.radiusAU, parentR, anchor) / m.data.radiusAU);
+        m.mesh.scale.setScalar(
+          this.renderedMoonSizeAU(m.data.radiusAU, parentR, anchor, moonShapeLongRatio(m.shape)) / m.data.radiusAU,
+        );
 
         // Feed this moon as a shadow caster on the parent: one of the largest
         // few, and only if its umbra actually reaches the surface (mr > along*tan).
@@ -8357,7 +8411,7 @@ export class PlanetariumMode {
         const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
         projectToScreen(tempV, this.camera, canvasW, canvasH, proj);
         if (!this.pickProjOnScreen(canvasW, canvasH)) continue;
-        const effR = this.renderedMoonSizeAU(m.data.radiusAU, parentR, anchor);
+        const effR = this.renderedMoonSizeAU(m.data.radiusAU, parentR, anchor, moonShapeLongRatio(m.shape));
         // The label pass's own pad, from the per-frame cache the passes share
         // (a hit: the dot pass measured every visible moon earlier this frame).
         const eff = this.moonEffScreenProjection(m, tempV, effR);
@@ -8636,7 +8690,9 @@ export class PlanetariumMode {
         const distFromCamera = Math.sqrt(dx * dx + dy * dy + dz * dz);
         // Effective rendered radius: the same curve the mesh uses, so the
         // occlusion sphere matches what's actually drawn.
-        const effectiveRadiusAU = this.renderedMoonSizeAU(m.data.radiusAU, parentR, this.moonRenderAnchorRatio(planet.data.name));
+        const effectiveRadiusAU = this.renderedMoonSizeAU(
+          m.data.radiusAU, parentR, this.moonRenderAnchorRatio(planet.data.name), moonShapeLongRatio(m.shape),
+        );
         // A sphere the camera is inside occludes nothing: its back faces cull
         // and you see out through it, while the sight-line test would hide
         // everything. Testing it first also guarantees a positive distance for
@@ -8890,6 +8946,7 @@ export class PlanetariumMode {
           m.data.radiusAU,
           planet.data.radiusAU,
           this.moonRenderAnchorRatio(planet.data.name),
+          moonShapeLongRatio(m.shape),
         );
         const proj = this.moonEffScreenProjection(m, tempV, effRadiusAU);
         if (proj.ndcZ >= 1) {
@@ -10266,7 +10323,9 @@ export class PlanetariumMode {
     }
     for (const moons of this.planetMoons.values()) {
       for (const moon of moons) {
-        visible *= 1 - this.considerSunOccluder(moon.mesh, moon.fx ?? null, sunDirection, sunDistance, sunAngularRadius);
+        visible *= 1 - this.considerSunOccluder(
+          moon.mesh, moon.fx ?? null, sunDirection, sunDistance, sunAngularRadius, undefined, moon.shape ? moon : undefined,
+        );
         if (visible < 1e-4) {
           this.commitDominantSunOccluder();
           return 0;
@@ -10288,8 +10347,9 @@ export class PlanetariumMode {
     sunDistance: number,
     sunAngularRadius: number,
     shape?: SpheroidShape,
+    shapedMoon?: MoonMesh,
   ): number {
-    const occlusion = this.sunOcclusionByMesh(mesh, sunDirection, sunDistance, sunAngularRadius, shape);
+    const occlusion = this.sunOcclusionByMesh(mesh, sunDirection, sunDistance, sunAngularRadius, shape, shapedMoon);
     if (occlusion <= 0) return occlusion;
     if (occlusion > this.sunOccBestOcclusion) {
       this.sunOccSecondOcclusion = this.sunOccBestOcclusion;
@@ -10382,6 +10442,7 @@ export class PlanetariumMode {
     sunDistance: number,
     sunAngularRadius: number,
     shape?: SpheroidShape,
+    shapedMoon?: MoonMesh,
   ): number {
     if (!mesh.visible) return 0;
 
@@ -10392,9 +10453,18 @@ export class PlanetariumMode {
     const bodyDistance = bodyDirection.length();
     if (!(bodyDistance > 0) || bodyDistance >= sunDistance) return 0;
 
+    // A moon that is not round covers the Sun with its outline from here, as
+    // a disc of that outline's area; its geometry's bounding sphere is the
+    // ball it is drawn inside, and lumps move that sphere's centre too.
     const geometry = mesh.geometry;
-    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
-    const localRadius = geometry.boundingSphere?.radius ?? 0;
+    let localRadius: number;
+    if (shapedMoon) {
+      localRadius = shapedMoon.data.radiusAU
+        * this.moonOutlineAreaRadius(shapedMoon, this.tmpSunOccluderPosition, this.camera.position);
+    } else {
+      if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+      localRadius = geometry.boundingSphere?.radius ?? 0;
+    }
     mesh.getWorldScale(this.tmpSunOccluderScale);
     const renderedRadius = localRadius * Math.max(
       Math.abs(this.tmpSunOccluderScale.x),
@@ -18333,7 +18403,9 @@ export class PlanetariumMode {
           // system the camera has not visited yet.
           const parent = this.solarSystem.planets.find((p) => p.data.name === parentName);
           r = parent
-            ? this.renderedMoonSizeAU(moon.data.radiusAU, parent.data.radiusAU, this.moonRenderAnchorRatio(parentName))
+            ? this.renderedMoonSizeAU(
+              moon.data.radiusAU, parent.data.radiusAU, this.moonRenderAnchorRatio(parentName), moonShapeLongRatio(moon.shape),
+            )
             : moon.data.radiusAU;
         }
         break;

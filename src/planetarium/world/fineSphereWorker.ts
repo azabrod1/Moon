@@ -7,12 +7,17 @@
  * Requests are answered in the order they arrive, one at a time: each is a
  * few milliseconds of arithmetic with no await in it.
  *
+ * A shaped moon's sphere arrives with its shape as plain numbers
+ * (world/moonShape) and is bent here by the same function the main thread
+ * uses.
+ *
  * A probe is the same build at a small grid. The main thread builds that
  * sphere itself and compares the bytes, so a worker that cannot load three or
  * builds anything other than the main thread would is caught before a real
  * sphere is asked for.
  */
 import { buildFineSphereArrays, fineSphereTransfer, type FineSphereArrays } from './fineSphereArrays';
+import type { MoonShape } from './moonShape';
 
 interface BuildRequest {
   id: number;
@@ -20,6 +25,7 @@ interface BuildRequest {
   width: number;
   height: number;
   leaf?: number;
+  shape?: MoonShape;
 }
 
 type BuildReply =
@@ -34,10 +40,10 @@ const ctx = self as unknown as {
 };
 
 ctx.onmessage = (event: MessageEvent<BuildRequest>) => {
-  const { id, radius, width, height, leaf } = event.data;
+  const { id, radius, width, height, leaf, shape } = event.data;
   try {
     const startedAt = performance.now();
-    const arrays = buildFineSphereArrays(radius, width, height, leaf);
+    const arrays = buildFineSphereArrays(radius, width, height, leaf, shape);
     const buildMs = performance.now() - startedAt;
     ctx.postMessage({ id, ok: true, arrays, buildMs }, fineSphereTransfer(arrays));
   } catch (err) {

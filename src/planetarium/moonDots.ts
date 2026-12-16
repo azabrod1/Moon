@@ -15,6 +15,10 @@
  * NOT the true radius. The point must hand off to the disc that is really on
  * screen; a true-flux point would mismatch its own inflated disc and pop at the
  * crossover. This is the same honest fiction the rendered-size curve makes.
+ * A moon that is not round (world/moonShape) is drawn inside that radius and
+ * covers less, so the controller hands its dot the radius of a disc with the
+ * area of the moon's outline from where the camera is, for the flux and for
+ * the hand-off alike.
  *
  * Every tuning constant lives in MOON_DOT_PARAMS; the controller keeps a live
  * copy the dev bridge merges into (`__moon.setMoonDotParams`) for tuning by eye.

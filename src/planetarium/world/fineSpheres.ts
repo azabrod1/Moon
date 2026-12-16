@@ -11,10 +11,14 @@
  * by transfer. What the main thread pays per sphere is wrapping arrays it
  * already owns into a geometry (world/fineSphereArrays `sphereFromArrays`).
  *
- * The worker runs three's own SphereGeometry and groundCull's own layout, so
- * the bytes are the bytes the main thread would have built. The probe checks
- * that on this device before any real sphere is asked for: a small sphere,
- * laid out, built both here and there and compared byte for byte.
+ * The worker runs three's own SphereGeometry and groundCull's own layout, and
+ * bends a shaped moon's sphere with world/moonShape's own function, so the
+ * bytes are the bytes the main thread would have built. The probe checks that
+ * on this device before any real sphere is asked for: a small sphere, laid
+ * out, built both here and there and compared byte for byte. The probe's
+ * sphere is a plain one. The bending uses only arithmetic and square roots,
+ * which every engine rounds alike, and the unit tests pin a shaped sphere
+ * built on the worker's path against one built here.
  *
  * Fail-open, to the piece-per-frame build on the main thread, which is exact
  * and is what shipped:
@@ -36,6 +40,7 @@
 import { debugWarn } from '../../shared/debug';
 import { smoothTraceEvent } from '../smoothnessTrace';
 import { buildFineSphereArrays, type FineSphereArrays } from './fineSphereArrays';
+import type { MoonShape } from './moonShape';
 
 export interface FineSphereRequest {
   radius: number;
@@ -43,6 +48,8 @@ export interface FineSphereRequest {
   height: number;
   /** Lay the ground index out for this leaf too. */
   leaf?: number;
+  /** Bend it into this moon's shape (world/moonShape). */
+  shape?: MoonShape;
 }
 
 export type FineSphereReply =

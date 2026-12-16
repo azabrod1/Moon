@@ -25,10 +25,18 @@
  * second copy of arrays that are already typed. Three tells attributes apart
  * by their array, never by those classes.
  *
+ * A shaped moon's sphere (world/moonShape) is bent here too, after three has
+ * built it and before any layout: every vertex moves along its own direction
+ * and takes the shaped surface's normal, so the UVs and the index are three's.
+ * The worker and the main thread both bend through this one function, from
+ * the same plain-number shape, so their bytes agree; a body with no shape
+ * takes the plain sphere, untouched.
+ *
  * Nothing here touches the DOM or a renderer, so the worker can import it.
  */
 import * as THREE from 'three';
 import { adoptGroundIndex, layoutGroundIndex, type GroundIndex, type GroundLayout } from './groundCull';
+import { shapeSphereArrays, type MoonShape } from './moonShape';
 
 /** What three's SphereGeometry records about the sphere it built. */
 export interface SphereParameters {
@@ -56,15 +64,24 @@ export interface FineSphereArrays {
 
 /**
  * Build a sphere exactly as `new THREE.SphereGeometry(radius, width, height)`
- * does, plus its ground layout for `leaf` when one is given, as arrays.
+ * does, bent into `shape` when one is given, plus its ground layout for
+ * `leaf` when one is given, as arrays.
  */
 export function buildFineSphereArrays(
   radius: number,
   width: number,
   height: number,
   leaf?: number,
+  shape?: MoonShape | null,
 ): FineSphereArrays {
   const geometry = new THREE.SphereGeometry(radius, width, height);
+  if (shape) {
+    shapeSphereArrays(
+      shape,
+      geometry.getAttribute('position').array as Float32Array,
+      geometry.getAttribute('normal').array as Float32Array,
+    );
+  }
   const index = geometry.index!.array as Uint16Array | Uint32Array;
   const arrays: FineSphereArrays = {
     parameters: { ...geometry.parameters },

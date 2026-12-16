@@ -42,6 +42,7 @@ import {
 } from './planets/planetData';
 import { applySunGlowTier, createAtmosphereMaterial, createMoonMeshes, lodMeasurementRelevant, markStreamedGround, prebuildGeometryStep, releaseGeometryPrebuild, setWarmEligibleMoonParents, shapeMoonGeometry, sphereWidthSegments, upgradeGeometryOnApproach, wantsGeometryPrebuild, ATMOSPHERES, ATMOSPHERE_SHELL_SCALES, type MoonMesh, type PlanetMesh } from './PlanetFactory';
 import { moonShapeAreaRadius, moonShapeLongRatio } from './world/moonShape';
+import { moonShapeSunCover } from './world/moonShapeCover';
 import { PLANET_TEXTURE_FILES, SwapSlot, abandonDiscretionaryRelease, abandonReleaseWithoutReason, handBackFor, appliedNormalHeldBytes, appliedTierHeldBytes, armArrivalWarmGoal, arrivalUpgradeTier, arrivalWarmGoalsExpired, bindKtx2TierLoader, bindTierAdmission, canAttempt, cancelTextureUpgrade, disarmArrivalWarmGoal, earnedUpgradeTier, expireTierRelease, ladderMapReferenceWidth, materialColorMap, needsUpgradeCover, normalUpgradePending, pumpArrivalWarmGoal, reachableTopTier, releaseCandidate, releaseExpired, releaseOffer, resolveTierFile, resolveUpgradeTier, tierUploadBytes, trackReleaseBand, upgradeComplete, upgradeNormalOnApproach, upgradeTextureOnApproach, UPGRADE_TRIGGER_FRACTION, type HandBack, type NormalUpgrade, type TextureUpgrade, type TierAdmission } from './world/textureLadder';
 import type { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { AIR_LOOKUP_RADIUS, MAX_MOON_SHADOWS, NIGHT_FILL, NIGHT_LIFT_STRENGTH, advanceSurfaceAir, applyNightLift, nightLiftUniform, beamShoulderInForce, bindSurfaceAir, clearSurfaceAir, cloudShadowShared, cloudShadowsOn, cloudShadowUniforms, holdSeaCloudCut, seaAxisOn, seaBeamOn, seaWindOn, seatSurfaceLook, setCloudShadowDrift, setSurfaceSynthesis, settleSurfaceAir, sunPathOn, surfaceReliefKind, surfaceShadingArgsOf, type SurfaceShadingFx } from './world/surfaceShading';
@@ -2172,6 +2173,10 @@ export class PlanetariumMode {
   private tmpSurfaceAxis = new THREE.Vector3();
   private tmpPhaseTarget = new THREE.Vector3();
   private tmpSunOccluderToward = new THREE.Vector3();
+  /** A shaped moon's Sun cover: the camera and the direction across the
+   *  line of sight, in the moon's mesh frame. */
+  private tmpCoverCamera = new THREE.Vector3();
+  private tmpCoverAcross = new THREE.Vector3();
   private tmpSunAtmosphereMiss = new THREE.Vector3();
   private tmpPhaseToSun = new THREE.Vector3();
   private tmpPhaseToEye = new THREE.Vector3();
@@ -6774,8 +6779,10 @@ export class PlanetariumMode {
   /**
    * A shaped moon's outline seen from `from` (world), as the radius of a disc
    * with its area over the radius of the ball it is drawn inside: what its dot
-   * and its cover of the Sun read, so neither is the ball's. 1 for a round
-   * moon. The moon's own orientation turns the sight line into its frame.
+   * reads, and the size the Sun's likeness and carve gates read when it
+   * covers the Sun (the cover itself follows the drawn outline), so none is
+   * the ball's. 1 for a round moon. The moon's own orientation turns the
+   * sight line into its frame.
    */
   private moonOutlineAreaRadius(m: MoonMesh, moonWorld: THREE.Vector3, from: THREE.Vector3): number {
     if (!m.shape) return 1;
@@ -10457,9 +10464,10 @@ export class PlanetariumMode {
     const bodyDistance = bodyDirection.length();
     if (!(bodyDistance > 0) || bodyDistance >= sunDistance) return 0;
 
-    // A moon that is not round covers the Sun with its outline from here, as
-    // a disc of that outline's area; its geometry's bounding sphere is the
-    // ball it is drawn inside, and lumps move that sphere's centre too.
+    // A moon that is not round covers the Sun with its drawn outline from
+    // here (below); its size, which the likeness and carve gates read, is a
+    // disc of that outline's area. Its geometry's bounding sphere is not the
+    // ball it is drawn inside: lumps move that sphere's centre.
     const geometry = mesh.geometry;
     let localRadius: number;
     if (shapedMoon) {
@@ -10470,11 +10478,12 @@ export class PlanetariumMode {
       localRadius = geometry.boundingSphere?.radius ?? 0;
     }
     mesh.getWorldScale(this.tmpSunOccluderScale);
-    const renderedRadius = localRadius * Math.max(
+    const worldScale = Math.max(
       Math.abs(this.tmpSunOccluderScale.x),
       Math.abs(this.tmpSunOccluderScale.y),
       Math.abs(this.tmpSunOccluderScale.z),
     );
+    const renderedRadius = localRadius * worldScale;
     if (!(renderedRadius > 0)) return 0;
 
     bodyDirection.multiplyScalar(1 / bodyDistance);
@@ -10482,8 +10491,15 @@ export class PlanetariumMode {
     const separation = Math.acos(cosSeparation);
     const angularRadius = Math.asin(THREE.MathUtils.clamp(renderedRadius / bodyDistance, 0, 0.999999));
     // The likeness and size gates read the body's round size; the cover is
-    // a flattened body's outline toward the Sun (astronomy/spheroid.ts).
+    // a flattened body's outline toward the Sun (astronomy/spheroid.ts), or a
+    // shaped moon's drawn outline.
     this.lastSunOccluderAngularRadius = angularRadius;
+    if (shapedMoon?.shape) {
+      return this.shapedMoonSunCover(
+        shapedMoon, shapedMoon.data.radiusAU * worldScale, bodyDistance, cosSeparation, separation,
+        sunDirection, sunAngularRadius,
+      );
+    }
     if (shape && shape.flattening > 0) {
       const toward = this.tmpSunOccluderToward.copy(sunDirection).addScaledVector(bodyDirection, -cosSeparation);
       const towardLength = toward.length();
@@ -10497,6 +10513,56 @@ export class PlanetariumMode {
       }
     }
     return circleOcclusionFraction(sunAngularRadius, angularRadius, separation);
+  }
+
+  /**
+   * The share of the Sun a moon that is not round covers: the Sun's disc
+   * against the moon's drawn outline from the camera (world/moonShapeCover),
+   * so the Sun goes out as it crosses the drawn limb, at a long tip and at the
+   * waist alike. `tipAU` is the drawn long tip, the radius of the ball the
+   * moon is drawn inside, which bounds the outline; past it nothing is
+   * covered. Reads the moon's direction and distance from
+   * sunOcclusionByMesh's scratch.
+   */
+  private shapedMoonSunCover(
+    moon: MoonMesh,
+    tipAU: number,
+    bodyDistance: number,
+    cosSeparation: number,
+    separation: number,
+    sunDirection: THREE.Vector3,
+    sunAngularRadius: number,
+  ): number {
+    const shape = moon.shape;
+    if (!shape || !(tipAU > 0)) return 0;
+    const ballAngularRadius = Math.asin(THREE.MathUtils.clamp(tipAU / bodyDistance, 0, 0.999999));
+    if (separation >= sunAngularRadius + ballAngularRadius) return 0;
+    const bodyDirection = this.tmpSunOccluderDirection;
+    // Across the line of sight toward the Sun; any square direction when the
+    // Sun stands right behind the centre, where every direction crosses it.
+    const toward = this.tmpSunOccluderToward.copy(sunDirection).addScaledVector(bodyDirection, -cosSeparation);
+    if (toward.lengthSq() < 1e-24) {
+      if (Math.abs(bodyDirection.x) < 0.9) toward.set(1, 0, 0);
+      else toward.set(0, 1, 0);
+      toward.addScaledVector(bodyDirection, -toward.dot(bodyDirection));
+    }
+    toward.normalize();
+    const across = this.tmpCoverAcross.crossVectors(bodyDirection, toward);
+    // Into the moon's mesh frame, the camera in units of the long tip.
+    moon.mesh.getWorldQuaternion(this.tmpOutlineQuat).invert();
+    const camera = this.tmpCoverCamera.copy(bodyDirection)
+      .multiplyScalar(-bodyDistance / tipAU)
+      .applyQuaternion(this.tmpOutlineQuat);
+    toward.applyQuaternion(this.tmpOutlineQuat);
+    across.applyQuaternion(this.tmpOutlineQuat);
+    return moonShapeSunCover(
+      shape,
+      camera.x, camera.y, camera.z,
+      toward.x, toward.y, toward.z,
+      across.x, across.y, across.z,
+      sunAngularRadius,
+      separation,
+    );
   }
 
   /**

@@ -64,7 +64,7 @@ import { queueTextureWarm } from './world/textureWarmer';
 import { createEarthNightShellMaterial } from './world/earthNightMaterial';
 import { layGroundIndex } from './world/groundCull';
 import { buildFineSphereArrays, sphereFromArrays } from './world/fineSphereArrays';
-import { moonShapeFor, shapedFirstSegments, type MoonShape } from './world/moonShape';
+import { moonShapeFor, moonShapeLongRatio, shapedFirstSegments, type MoonShape } from './world/moonShape';
 import { buildFineSphereOffThread, fineSphereWorkerReady } from './world/fineSpheres';
 import { smoothTraceEvent } from './smoothnessTrace';
 import { createLensShaderUniforms } from '../shared/three/lensShader';
@@ -2217,6 +2217,11 @@ export function shapeMoonGeometry(moon: MoonMesh): boolean {
   const previous = mesh.geometry;
   mesh.geometry = markShaped(geometry, shape);
   previous.dispose();
+  // The true-size ratio is worked out from the shape the first time it is
+  // asked, about a millisecond on code not yet optimised. Asked here, it is
+  // paid with the shape, before the moon can be shown, rather than on the
+  // first frame that sizes it.
+  moonShapeLongRatio(shape);
   return true;
 }
 

@@ -23,6 +23,14 @@
  * only protects the pow; identity is the curve's natural limit as the anchor
  * shrinks, not a separate mode.
  *
+ * A moon that is not round (world/moonShape) is drawn inside the same ball:
+ * its long tip at the curve's radius, so everything that keeps clear of a moon
+ * reads the radius it always did, and the shape looks slimmer than the ball.
+ * Only at true size does the tip move out, to where the moon holds its catalog
+ * volume (`drawnMoonRadiusAU`). While a moon is inflated the curve is far past
+ * that tip, at both anchors, for every shaped moon; the tests pin it, because
+ * arrivals and the speed governor size the flying anchor without the shape.
+ *
  * Every tuning knob lives in the exported block below. γ is the taste dial:
  * lower flattens the spread back toward the same-size look, higher approaches
  * true scale — at γ = 0.4 a 3× true size difference renders as ~1.55×. The
@@ -58,4 +66,25 @@ export function renderedMoonRadiusAU(
   const anchorAU = parentRadiusAU * anchorRatio;
   if (trueRadiusAU >= anchorAU) return trueRadiusAU;
   return anchorAU * Math.pow(trueRadiusAU / anchorAU, gamma);
+}
+
+/**
+ * The radius a moon is drawn at, as the ball that holds it: the curve above,
+ * or, for a moon that is not round, its long tip at true size where that is
+ * larger. `longRatio` is the long tip over the moon's mean radius
+ * (world/moonShape's `moonShapeLongRatio`); 1 for a round moon, which gets
+ * the curve bit for bit. In practice the tip wins only at true size
+ * (anchorRatio 0), where the shaped moon then holds its catalog volume.
+ */
+export function drawnMoonRadiusAU(
+  trueRadiusAU: number,
+  parentRadiusAU: number,
+  anchorRatio: number,
+  longRatio = 1,
+  gamma: number = MOON_RENDER_GAMMA,
+): number {
+  const curve = renderedMoonRadiusAU(trueRadiusAU, parentRadiusAU, anchorRatio, gamma);
+  if (longRatio === 1) return curve;
+  const tip = trueRadiusAU * longRatio;
+  return tip > curve ? tip : curve;
 }

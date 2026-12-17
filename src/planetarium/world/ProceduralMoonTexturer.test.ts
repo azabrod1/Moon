@@ -68,6 +68,7 @@ function moonMesh(name: string, photo: THREE.Texture | null): MoonMesh {
     painted: false,
     textureUpgrades: [],
     geometryUpgrade: makeGeometryUpgrade([{ mesh, radiusAU: data.radiusAU }]),
+    shape: null,
   };
 }
 

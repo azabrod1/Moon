@@ -11,6 +11,11 @@
  * Earth's Moon is the exception: it wears its real orientation, the IAU lunar
  * model with its librations (astronomy/lunarOrientation.ts). Every renderer
  * asks `moonOrientationQuaternion`, which decides.
+ *
+ * The moons that are not round (world/moonShape) are drawn in this frame: mesh
+ * +X toward the planet, +Y the orbit normal, and +Z, for a prograde orbit, the
+ * way the moon is going, which is its leading side (west longitude 90°). Their
+ * long axis and their landmarks are placed by it, so the tests pin it.
  */
 import * as THREE from 'three';
 import { ECLIPTIC_NORTH_EQUATORIAL, ttJDFromUtcMs } from '../../astronomy/planetary';

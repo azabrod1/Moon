@@ -8,7 +8,9 @@
  * With the meshes, the material factories they are built from and the
  * silhouette upgrade that swaps a body onto a fine sphere once its polygon
  * chords would show, the fine sphere's arrays built a piece a frame as the
- * body nears.
+ * body nears. The few small moons that are not round (world/moonShape) are
+ * created as plain spheres and bent into their shapes at their paint
+ * (`shapeMoonGeometry`) and in every fine sphere built for them.
  *
  * The maps those meshes wear come from two other modules. Their globe texture
  * ladder — the 2K/4K/8K rungs, the byte ledger and admission gate, the
@@ -61,8 +63,9 @@ import { ATMOSPHERE_TABLE_SIZES_FULL, type AtmosphereTableSizes } from './world/
 import { queueTextureWarm } from './world/textureWarmer';
 import { createEarthNightShellMaterial } from './world/earthNightMaterial';
 import { layGroundIndex } from './world/groundCull';
-import { sphereFromArrays } from './world/fineSphereArrays';
-import { buildFineSphereOffThread, fineSphereWorkerReady } from './world/fineSpheres';
+import { buildFineSphereArrays, sphereFromArrays } from './world/fineSphereArrays';
+import { moonShapeFor, moonShapeLongRatio, shapedFirstSegments, type MoonShape } from './world/moonShape';
+import { buildFineSphereOffThread, fineSphereWorkerReady, fineSphereWorkerVerdict } from './world/fineSpheres';
 import { smoothTraceEvent } from './smoothnessTrace';
 import { createLensShaderUniforms } from '../shared/three/lensShader';
 import { SITE_GROUND_RENDER_ORDER } from './world/siteGround';
@@ -426,6 +429,15 @@ export function loadTexture(
  * sphere still out at the worker, whose reply is then dropped), then hands
  * every mesh its fine sphere in one pass. The pre-build only moves work
  * earlier; it never decides when a body is fine.
+ *
+ * A moon that is not round (world/moonShape) carries its shape on its entry,
+ * and every one of those builders bends the sphere into it: the worker's
+ * reply, the main-thread piece and the swap's on-the-spot build all go
+ * through fineSphereArrays' one function. So the fine sphere that replaces
+ * a shaped moon's first mesh is the same shape, finer, and never a ball.
+ * Its pre-build also starts sooner: with the worker, as soon as the moon is
+ * shown (`wantsGeometryPrebuild`), so a teleport's swap on its cut frame finds
+ * it built.
  */
 export interface GeometryUpgrade {
   /** Every mesh whose silhouette is this body's silhouette, each with the
@@ -438,14 +450,21 @@ export interface GeometryUpgrade {
    *  only, never drawn, never uploaded. Emptied by the swap. */
   prebuilt: Array<PrebuiltSphere | undefined>;
   /** Spheres out at the worker, by index into `spheres`, with the leaf each
-   *  was asked for. A reply is taken only while its entry is still the one
-   *  it was sent with; the swap and a main-thread build clear entries. */
+   *  was asked for: at most one request per sphere, cleared when its reply
+   *  lands. A reply is taken only while its entry is still the one it was
+   *  sent with; the swap and a main-thread build clear entries. */
   inflight: Array<{ leaf: number | undefined } | undefined>;
+  /** Frames in a row the mode's per-frame pass has found the body not shown
+   *  (`geometryPrebuildShown`), up to the give-back's count; 0 while shown. */
+  hiddenPasses: number;
 }
 
 interface UpgradeSphere {
   mesh: THREE.Mesh;
   radiusAU: number;
+  /** The moon's shape, when it is not drawn round: every fine sphere built for
+   *  this mesh is bent into it. */
+  shape?: MoonShape | null;
   /** Set on a sphere streamed sector tiles are drawn over (`markStreamedGround`):
    *  the leaf, in cells, its fine sphere's index is laid out in so the streamer
    *  can leave out the ground a tile covers (world/groundCull). */
@@ -487,7 +506,7 @@ const GEOMETRY_PREBUILD_FOV_DEG = 60;
 export function makeGeometryUpgrade(
   spheres: readonly UpgradeSphere[],
 ): GeometryUpgrade {
-  return { spheres, applied: false, prebuilt: [], inflight: [] };
+  return { spheres, applied: false, prebuilt: [], inflight: [], hiddenPasses: 0 };
 }
 
 /**
@@ -512,9 +531,21 @@ export function needsGeometryUpgrade(up: GeometryUpgrade, diameterPx: number): b
 }
 
 /** The fine sphere every mesh of a body is swapped onto, at that mesh's own
- *  radius. */
-function buildFineSphere(radiusAU: number): THREE.SphereGeometry {
-  return new THREE.SphereGeometry(radiusAU, GEOMETRY_UPGRADE_SEGMENTS, GEOMETRY_UPGRADE_SEGMENTS / 2);
+ *  radius, bent into the moon's shape when it has one. A round body's is
+ *  three's sphere, built as it always was. */
+function buildFineSphere(radiusAU: number, shape?: MoonShape | null): THREE.SphereGeometry {
+  if (!shape) return new THREE.SphereGeometry(radiusAU, GEOMETRY_UPGRADE_SEGMENTS, GEOMETRY_UPGRADE_SEGMENTS / 2);
+  const { geometry } = sphereFromArrays(buildFineSphereArrays(
+    radiusAU, GEOMETRY_UPGRADE_SEGMENTS, GEOMETRY_UPGRADE_SEGMENTS / 2, undefined, shape,
+  ));
+  return markShaped(geometry, shape);
+}
+
+/** Record on a geometry the shape it was bent into, so the paint step can
+ *  tell a shaped mesh from the plain sphere a moon is created with. */
+function markShaped<G extends THREE.BufferGeometry>(geometry: G, shape: MoonShape | null | undefined): G {
+  if (shape) geometry.userData.moonShape = shape.key;
+  return geometry;
 }
 
 /**
@@ -541,7 +572,7 @@ function runGeometryPiece(up: GeometryUpgrade, piece: number): void {
   if ((piece & 1) === 0) {
     // Built here, so any request for it still out is no longer wanted.
     up.inflight[i] = undefined;
-    up.prebuilt[i] = { geometry: buildFineSphere(sphere.radiusAU) };
+    up.prebuilt[i] = { geometry: buildFineSphere(sphere.radiusAU, sphere.shape) };
     return;
   }
   const built = up.prebuilt[i]!;
@@ -564,8 +595,55 @@ export function wantsGeometryPrebuild(
   displayFovDeg: number,
 ): boolean {
   if (up.applied) return false;
+  if (shapedOffThread(up)) return nextGeometryPiece(up) !== -1;
   const magnification = Math.max(1, GEOMETRY_PREBUILD_FOV_DEG / displayFovDeg);
   return distanceRadii <= GEOMETRY_PREBUILD_WITHIN_RADII * magnification && nextGeometryPiece(up) !== -1;
+}
+
+/**
+ * A moon that is not round, with its fine sphere built in the worker. Its
+ * sphere is bent as well as built, the dearest piece there is on this thread
+ * (several milliseconds, twice a plain sphere's), and the ten-radii start
+ * does not cover it: a teleport to a moon swaps its fine sphere in on the cut
+ * frame (the arrival's warm-up), long before any ten radii, and that swap
+ * built it on the spot. In the worker the sphere costs this thread only the
+ * wrap, so it is asked for as soon as the moon is shown, and given back when
+ * the moon stops being shown (`geometryPrebuildShown`), or as it lands if it
+ * was still out then, so the arrays held are the shown system's alone: about
+ * 1.8 MB a moon. A moon flickering in and out of view at a system's edge has
+ * one request out at a time, and keeps its sphere through a single hidden
+ * frame. On the main thread, it waits for the ten radii like any body.
+ */
+function shapedOffThread(up: GeometryUpgrade): boolean {
+  return fineSphereWorkerVerdict() === true && up.spheres.some((sphere) => !!sphere.shape);
+}
+
+/**
+ * Hidden passes in a row before a shaped moon's early sphere is given back.
+ * A moon at the edge of its system's range can drop out of view for single
+ * frames, and the worker answers within a frame: given back on the first
+ * hidden frame, its sphere was built again on every frame it was shown
+ * (sixty times in a hundred and twenty frames of flicker).
+ */
+const GIVE_BACK_AFTER_HIDDEN_PASSES = 2;
+
+/**
+ * Tell a body, from the mode's per-frame pass, whether it is shown. A shaped
+ * moon's fine sphere built ahead of a swap that has not come is given back on
+ * its second hidden frame in a row: arrays only, never drawn or uploaded. A
+ * request still out stays out, so the moon never has two: its reply is given
+ * back as it lands if the moon is given back by then, and taken if the moon
+ * is shown, instead of asking the worker a second time. Round bodies keep
+ * what they pre-built, as they always have.
+ */
+export function geometryPrebuildShown(up: GeometryUpgrade, shown: boolean): void {
+  if (shown) {
+    up.hiddenPasses = 0;
+    return;
+  }
+  if (up.applied || !up.spheres.some((sphere) => !!sphere.shape)) return;
+  if (up.hiddenPasses < GIVE_BACK_AFTER_HIDDEN_PASSES) up.hiddenPasses++;
+  if (up.hiddenPasses >= GIVE_BACK_AFTER_HIDDEN_PASSES) up.prebuilt.length = 0;
 }
 
 /**
@@ -588,19 +666,33 @@ function sendNextSphere(up: GeometryUpgrade): boolean {
     if (built && built.leaf === leaf) continue;
     const job = { leaf };
     up.inflight[i] = job;
+    const shape = sphere.shape ?? undefined;
     void buildFineSphereOffThread({
       radius: sphere.radiusAU,
       width: GEOMETRY_UPGRADE_SEGMENTS,
       height: GEOMETRY_UPGRADE_SEGMENTS / 2,
       leaf,
+      ...(shape ? { shape } : {}),
     }).then((arrays) => {
-      if (up.inflight[i] !== job) return;
+      if (up.inflight[i] !== job) {
+        if (import.meta.env.DEV && arrays) smoothTraceEvent('warm', `${upgradeLabel(up)} fine sphere ${i} reply dropped (replaced)`);
+        return;
+      }
       up.inflight[i] = undefined;
       // A failure has turned the worker off; the next step builds this sphere
       // on the main thread. A leaf that changed while it was out sends it again.
-      if (!arrays || up.applied || sphere.groundLeaf !== leaf) return;
+      if (!arrays || up.applied || sphere.groundLeaf !== leaf || (sphere.shape ?? undefined) !== shape) {
+        if (import.meta.env.DEV && arrays) smoothTraceEvent('warm', `${upgradeLabel(up)} fine sphere ${i} reply dropped (stale)`);
+        return;
+      }
+      // A shaped moon already given back gives its sphere back as it lands
+      // (geometryPrebuildShown); shown again, it asks again.
+      if (shape && up.hiddenPasses >= GIVE_BACK_AFTER_HIDDEN_PASSES) {
+        if (import.meta.env.DEV) smoothTraceEvent('warm', `${upgradeLabel(up)} fine sphere ${i} reply dropped (not shown)`);
+        return;
+      }
       const startMs = import.meta.env.DEV ? performance.now() : 0;
-      up.prebuilt[i] = { geometry: sphereFromArrays(arrays).geometry, leaf };
+      up.prebuilt[i] = { geometry: markShaped(sphereFromArrays(arrays).geometry, shape), leaf };
       if (import.meta.env.DEV) {
         smoothTraceEvent('warm', `${upgradeLabel(up)} fine sphere ${i} from the worker`, performance.now() - startMs);
       }
@@ -1915,6 +2007,11 @@ export interface MoonMesh {
    *  size at boot says nothing about the silhouette it will be asked to
    *  draw. */
   geometryUpgrade: GeometryUpgrade;
+  /** The moon's shape when it is not drawn round (world/moonShape), else
+   *  null. Attached at creation, where nothing is built from it: the first
+   *  shaped mesh is built at the paint (`shapeMoonGeometry`), and every fine
+   *  sphere through the geometryUpgrade, whose entry carries the same shape. */
+  shape: MoonShape | null;
   /** Per-frame moon-dot cache (updateMoonPositions → updateMoonDotsForCamera):
    *  the sun-visible fraction from this frame's eclipse shading, and the dot's
    *  final screen alpha / size that the label pass reads for its sub-pixel
@@ -2145,6 +2242,55 @@ export function paintMoonTextures(moon: MoonMesh): void {
   moon.painted = true;
 }
 
+/**
+ * A shaped moon's first mesh (world/moonShape), built at the paint in place of
+ * the plain sphere the moon was created with, and before the paint itself, so
+ * the moon is never shown round and then bent. Every moon's mesh is made at
+ * boot; building the shape there would be paid by every system at once, and
+ * at the paint it is paid in the background drain or under the arrival veil,
+ * like the texture.
+ *
+ * Idempotent, and it never replaces anything finer: it does nothing for a
+ * moon drawn round, for one already wearing its shape, or for one whose fine
+ * sphere has been swapped in (the swap built that sphere shaped, and is
+ * one-way). A repaint after a lost context runs this again and leaves the
+ * geometry alone.
+ *
+ * Built at `shapedFirstSegments`, finer than a round moon's 48, so the tips
+ * show no more facets than a round moon's limb. Should the build throw, the
+ * moon is drawn round for the session (its shape dropped from every builder)
+ * rather than left unpainted and hidden. Returns whether it built a mesh.
+ */
+export function shapeMoonGeometry(moon: MoonMesh): boolean {
+  const shape = moon.shape;
+  if (!shape || moon.geometryUpgrade.applied) return false;
+  const mesh = moon.mesh;
+  if (mesh.geometry.userData.moonShape === shape.key) return false;
+  let geometry: THREE.SphereGeometry;
+  try {
+    const segments = shapedFirstSegments(shape);
+    geometry = sphereFromArrays(buildFineSphereArrays(
+      moon.data.radiusAU, segments, segments / 2, undefined, shape,
+    )).geometry;
+  } catch (err) {
+    debugWarn(`${moon.data.name} drawn round: its shape failed to build`, { err: String(err) });
+    moon.shape = null;
+    for (const sphere of moon.geometryUpgrade.spheres) sphere.shape = null;
+    moon.geometryUpgrade.prebuilt.length = 0;
+    moon.geometryUpgrade.inflight.length = 0;
+    return false;
+  }
+  const previous = mesh.geometry;
+  mesh.geometry = markShaped(geometry, shape);
+  previous.dispose();
+  // The true-size ratio is worked out from the shape the first time it is
+  // asked, about a millisecond on code not yet optimised. Asked here, it is
+  // paid with the shape, before the moon can be shown, rather than on the
+  // first frame that sizes it.
+  moonShapeLongRatio(shape);
+  return true;
+}
+
 // Moons with a real measured elevation-derived normal map (linear data map,
 // keyed into PLANET_TEXTURE_FILES). Only Earth's Moon today (LOLA via gen-maps);
 // others fall back to the procedural bump. Exported beside PLANET_NORMAL_KEYS,
@@ -2280,6 +2426,9 @@ export function createMoonMeshes(planetName: string): MoonMesh[] {
     mesh.name = moonData.name;
     mesh.visible = false; // hidden until painted and the player is close
 
+    // A moon that is not round keeps its shape beside its mesh; nothing is
+    // built from it until the paint (shapeMoonGeometry).
+    const shape = moonShapeFor(moonData.name);
     result.push({
       mesh,
       data: moonData,
@@ -2287,7 +2436,8 @@ export function createMoonMeshes(planetName: string): MoonMesh[] {
       fx,
       textureUpgrades: photoUpgrade ? [photoUpgrade] : [],
       normalUpgrade: makeNormalUpgrade(normalKey, mat),
-      geometryUpgrade: makeGeometryUpgrade([{ mesh, radiusAU: moonData.radiusAU }]),
+      geometryUpgrade: makeGeometryUpgrade([{ mesh, radiusAU: moonData.radiusAU, shape }]),
+      shape,
     });
   }
 

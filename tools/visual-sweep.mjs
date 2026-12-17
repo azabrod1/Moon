@@ -42,7 +42,7 @@
 //
 //   node tools/visual-sweep.mjs --url=http://localhost:5666 --ref=http://localhost:5668 \
 //        --label=hdzoom --scenarios=stills,tilt,zoom
-//   node tools/visual-sweep.mjs --url=... --scenarios=tilt --bodies=Amalthea,Titania
+//   node tools/visual-sweep.mjs --url=... --scenarios=tilt --bodies=Umbriel,Titania
 //   node tools/visual-sweep.mjs --inspect=/tmp/moon-shots/x/Earth.png   # invariants on one PNG
 //
 // Writes frames, sheets and report.json under --out (default
@@ -91,7 +91,12 @@ const STILL_POSES = [
   { fill: 2.5, phase: 30 },
   { fill: 1.2, phase: 70 },
 ];
-const TILT_BODIES = (arg('bodies', '') || 'Amalthea,Titania,Oberon,Hyperion,Callisto,Moon,Mercury')
+// The tilt scenario re-projects the face-on view through a sphere, and the
+// zoom one scores ground against the ball's own magnification, so both default
+// to round bodies: the small moons drawn as lumps (world/moonShape) would read
+// as moved ground wherever the lump leaves the ball. Umbriel and Puck stand in
+// for Amalthea and Hyperion as the procedural moons, one large and one small.
+const TILT_BODIES = (arg('bodies', '') || 'Umbriel,Titania,Oberon,Puck,Callisto,Moon,Mercury')
   .split(',').map((s) => s.trim()).filter(Boolean);
 const TILT_PHASES = (arg('tilt-phases', '0,20,35,50,60,70')).split(',').map(Number);
 // The tilt frames are tall, so the tracked ground stays in frame out to
@@ -99,7 +104,7 @@ const TILT_PHASES = (arg('tilt-phases', '0,20,35,50,60,70')).split(',').map(Numb
 // 2400-px frame is the same pixels-per-ground as 2.5 of a 900-px one.
 const TILT_H = Number(arg('tilt-h', '2400'));
 const TILT_FILLS = (arg('tilt-fills', '0.375,0.96')).split(',').map(Number);
-const ZOOM_BODIES = (arg('bodies', '') || 'Amalthea,Titania,Callisto,Moon')
+const ZOOM_BODIES = (arg('bodies', '') || 'Umbriel,Titania,Callisto,Moon')
   .split(',').map((s) => s.trim()).filter(Boolean);
 
 const GPU_ARGS = ['--use-gl=angle', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'];

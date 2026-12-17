@@ -6,8 +6,10 @@ import {
   MOON_RENDER_ANCHOR_RATIO,
   MOON_RENDER_ANCHOR_RATIO_OBSERVING,
   MOON_RENDER_GAMMA,
+  drawnMoonRadiusAU,
   renderedMoonRadiusAU,
 } from './moonRenderSize';
+import { MOON_SHAPES, moonShapeFor, moonShapeLongRatio } from './world/moonShape';
 
 /** Every (moon, parent) pair in the catalog — the sweep domain for the
  *  property tests, so a catalog addition is covered automatically. */
@@ -103,5 +105,61 @@ describe('current tuning (γ = 0.4, anchors 5% / 2.5%)', () => {
 
   it('pins the observing curve letting Titan through at true size', () => {
     expect(renderedKm('Titan', MOON_RENDER_ANCHOR_RATIO_OBSERVING)).toBeCloseTo(2574.7, 1);
+  });
+});
+
+describe('drawnMoonRadiusAU: a shaped moon inside the same ball', () => {
+  it('is the curve bit for bit for a round moon, across the catalog, at every anchor', () => {
+    for (const gamma of GAMMAS) {
+      for (const ratio of [...RATIOS, 0]) {
+        for (const { moon, parent } of PAIRS) {
+          expect(Object.is(
+            drawnMoonRadiusAU(moon.radiusAU, parent.radiusAU, ratio, 1, gamma),
+            renderedMoonRadiusAU(moon.radiusAU, parent.radiusAU, ratio, gamma),
+          )).toBe(true);
+          expect(Object.is(
+            drawnMoonRadiusAU(moon.radiusAU, parent.radiusAU, ratio, moonShapeLongRatio(null), gamma),
+            renderedMoonRadiusAU(moon.radiusAU, parent.radiusAU, ratio, gamma),
+          )).toBe(true);
+        }
+      }
+    }
+  });
+
+  // The arrival guard. Arrivals, the speed governor, the landed framing and
+  // the land prompt size a moon at the flying anchors without its shape; the
+  // mesh and every live reader size it with it. They agree only while the
+  // curve is past the shaped moon's true-size tip, so a row (or a retune)
+  // that broke that would change arrival inputs silently. Every row, every
+  // mode, both anchors, the shipped γ.
+  const SHAPED = Object.keys(MOON_SHAPES).flatMap((name) =>
+    (['smooth', 'full'] as const).map((mode) => ({ name, mode, ratio: moonShapeLongRatio(moonShapeFor(name, mode)) })));
+
+  it.each(SHAPED.flatMap((row) => RATIOS.map((anchor) => ({ ...row, anchor }))))(
+    'leaves $name ($mode) at the curve\'s own radius at anchor $anchor',
+    ({ name, ratio, anchor }) => {
+      const { moon, parent } = PAIRS.find((p) => p.moon.name === name)!;
+      const curve = renderedMoonRadiusAU(moon.radiusAU, parent.radiusAU, anchor, MOON_RENDER_GAMMA);
+      expect(ratio).toBeGreaterThan(1);
+      expect(curve).toBeGreaterThan(moon.radiusAU * ratio);
+      expect(Object.is(drawnMoonRadiusAU(moon.radiusAU, parent.radiusAU, anchor, ratio), curve)).toBe(true);
+    },
+  );
+
+  it('draws a shaped moon at true size with its tip at the long ratio', () => {
+    for (const { name, ratio } of SHAPED) {
+      const { moon, parent } = PAIRS.find((p) => p.moon.name === name)!;
+      expect(drawnMoonRadiusAU(moon.radiusAU, parent.radiusAU, 0, ratio)).toBe(moon.radiusAU * ratio);
+    }
+  });
+
+  it('keeps a wide margin: Phobos at the observing anchor is drawn near three times its true tip', () => {
+    // The tightest of the shaped moons, at the smaller anchor.
+    const { moon, parent } = PAIRS.find((p) => p.moon.name === 'Phobos')!;
+    const tipKm = moon.radiusKm * moonShapeLongRatio(moonShapeFor('Phobos', 'smooth'));
+    const curveKm = renderedMoonRadiusAU(moon.radiusAU, parent.radiusAU, MOON_RENDER_ANCHOR_RATIO_OBSERVING) * KM_PER_AU;
+    expect(tipKm).toBeCloseTo(13.27, 1);
+    expect(curveKm).toBeCloseTo(37.9, 1);
+    expect(curveKm / tipKm).toBeGreaterThan(2.5);
   });
 });

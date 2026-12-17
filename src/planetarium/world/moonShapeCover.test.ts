@@ -127,7 +127,9 @@ describe('the limb of a moon that is not round', () => {
       }
     }
     expect(worst).toBeLessThan(3e-4);
-  });
+    // The marches take two to three seconds on a fast laptop and about twice
+    // that on the deploy runner, past the runner's 5 s default for one test.
+  }, 60_000);
 
   it('is the plain ellipsoid\'s at the long tips, where the relief fades to nothing', () => {
     const full = shapeOf('Prometheus', 'full');
